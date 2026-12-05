@@ -1,0 +1,3 @@
+# Every change needs one approval from an owner other than its author.
+* @ml-fintech-lamport/team-devops @ml-fintech-lamport/team-backend
+/monitoring/ @ml-fintech-lamport/team-frontend @ml-fintech-lamport/team-devops
