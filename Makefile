@@ -37,3 +37,31 @@ cluster-wait: ## Wait until the cluster system components are ready
 > @for d in coredns metrics-server traefik; do kubectl -n kube-system rollout status deployment/$$d --timeout=240s; done
 
 cluster-test-hpa: cluster-wait
+
+# --- Local docker compose stack: the backend's own compose files, run from the integration repository ---
+BACKEND_DIR  := modules/backend
+COMPOSE      := docker compose -f compose.yaml -f compose.console.yaml --profile apps --profile console
+GATEWAY_PORT ?= 8080
+
+.PHONY: compose-check compose-up compose-down compose-reset compose-ps compose-stats compose-smoke
+
+compose-check:
+> @test -f $(BACKEND_DIR)/compose.yaml || { echo "ERROR: $(BACKEND_DIR) is empty. Run: make init"; exit 1; }
+
+compose-up: compose-check ## Generate local secrets, prepare databases, start the stack (GATEWAY_PORT=8089 if 8080 is busy)
+> cd $(BACKEND_DIR) && python3 scripts/init_local_env.py && (grep -q '^GATEWAY_PORT=' .env || echo 'GATEWAY_PORT=$(GATEWAY_PORT)' >> .env) && bash scripts/prepare_local.sh --console && mkdir -p simulator/data && $(COMPOSE) up -d --build
+
+compose-down: compose-check ## Stop the stack (data volumes are kept)
+> cd $(BACKEND_DIR) && $(COMPOSE) down
+
+compose-reset: compose-check ## Stop the stack and DELETE all local data (asks for confirmation)
+> @read -r -p "This deletes ALL local data (volumes). Type yes: " a; if [ "$$a" = "yes" ]; then cd $(BACKEND_DIR) && $(COMPOSE) down -v; else echo "cancelled"; fi
+
+compose-ps: compose-check ## Show the state of every container
+> cd $(BACKEND_DIR) && $(COMPOSE) ps
+
+compose-stats: ## Show CPU and memory of every container
+> docker stats --no-stream --format "table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}"
+
+compose-smoke: compose-check ## Check that the whole stack answers
+> ./compose/smoke-test.sh $(BACKEND_DIR)
