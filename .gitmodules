@@ -1,0 +1,16 @@
+[submodule "modules/backend"]
+	path = modules/backend
+	url = https://github.com/ml-fintech-lamport/fraud-backend.git
+	branch = main
+[submodule "modules/ml-serving"]
+	path = modules/ml-serving
+	url = https://github.com/ml-fintech-lamport/fraud-ml-serving.git
+	branch = main
+[submodule "modules/ml-research"]
+	path = modules/ml-research
+	url = https://github.com/ml-fintech-lamport/fraud-ml-research.git
+	branch = main
+[submodule "modules/frontend"]
+	path = modules/frontend
+	url = https://github.com/ml-fintech-lamport/fraud-frontend.git
+	branch = main
