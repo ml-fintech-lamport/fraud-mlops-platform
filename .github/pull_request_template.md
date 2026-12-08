@@ -1,11 +1,27 @@
-## Quoi et pourquoi
-<!-- Decrivez le changement et la raison. -->
+## Summary
+<!-- What does this PR change, and why? Link the related issue or task. -->
 
-## Comment tester
-<!-- Commandes ou etapes pour verifier. -->
+## Type of change
+- [ ] Feature
+- [ ] Bug fix
+- [ ] Refactoring / cleanup
+- [ ] Documentation
+- [ ] CI / infrastructure
+- [ ] Other:
+
+## How was it tested?
+<!-- Commands run, tests added, screenshots for UI changes. -->
 
 ## Checklist
-- [ ] Aucun secret, token ou mot de passe dans le diff
-- [ ] Les ports, variables d environnement et sondes documentes dans la conception restent inchanges (sinon, precise ici)
-- [ ] Les tests passent en local
-- [ ] Une personne d un autre role a ete demandee en relecture
+- [ ] The branch is up to date with `main` and the build and tests pass locally
+- [ ] No secret, password, token or `.env` file is committed
+- [ ] Public contracts are unchanged, or the change is described below (API, events, error format, ports, environment variables)
+- [ ] Docker image and Kubernetes impact considered (port, probes, resources, new environment variable)
+- [ ] Documentation updated where needed
+- [ ] Reviewers from the owning team and the reviewing team are requested (see CODEOWNERS)
+
+## Contract or interface changes
+<!-- Describe them, or write "None". -->
+
+## Notes for reviewers
+<!-- Anything that helps the review: risky areas, open questions, follow-up work. -->
