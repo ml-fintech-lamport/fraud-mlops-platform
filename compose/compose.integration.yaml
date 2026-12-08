@@ -1,0 +1,89 @@
+# compose.integration.yaml
+# Layered on top of the backend's compose.yaml + compose.console.yaml (see the Makefile).
+# Owned by the DevOps role. It changes host ports, adds missing healthchecks, restart
+# policies and log rotation. It never contains a secret.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    # Host port moved so a PostgreSQL installed on the host (port 5432) can run at the same time.
+    ports: !override
+      - "127.0.0.1:15432:5432"
+    restart: unless-stopped
+    logging: *logging
+
+  rabbitmq:
+    restart: unless-stopped
+    logging: *logging
+
+  transaction-service:
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8081/actuator/health/readiness || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 90s
+      retries: 8
+    restart: unless-stopped
+    logging: *logging
+
+  risk-management-service:
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8082/actuator/health/readiness || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 90s
+      retries: 8
+    restart: unless-stopped
+    logging: *logging
+
+  audit-service:
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8085/actuator/health/readiness || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 90s
+      retries: 8
+    restart: unless-stopped
+    logging: *logging
+
+  notification-service:
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8086/actuator/health/readiness || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 90s
+      retries: 8
+    restart: unless-stopped
+    logging: *logging
+
+  auth-service:
+    restart: unless-stopped
+    logging: *logging
+
+  customer-service:
+    restart: unless-stopped
+    logging: *logging
+
+  api-gateway:
+    # Port 8080 is often taken on Windows: default to 8089 (override with GATEWAY_PORT in .env).
+    ports: !override
+      - "127.0.0.1:${GATEWAY_PORT:-8089}:8080"
+      - "127.0.0.1:9090:9090"
+    restart: unless-stopped
+    logging: *logging
+
+  ml-service:
+    restart: unless-stopped
+    logging: *logging
+
+  simulator-control:
+    restart: unless-stopped
+    logging: *logging
+
+  frontend:
+    restart: unless-stopped
+    logging: *logging
