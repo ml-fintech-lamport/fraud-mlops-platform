@@ -10,7 +10,7 @@ ORG="${ORG:?set ORG, e.g. export ORG=ml-fintech-lamport}"
 # repository -> owning team
 declare -A OWNER_TEAM=(
   [fraud-backend]="team-backend"
-  [fraud-ml-research]="team-datascience"
+  [fraud-ml-research]="team-ml-engineer"
   [fraud-ml-serving]="team-mlops"
   [fraud-mlops-platform]="team-devops"
   [fraud-frontend]="team-frontend"
@@ -19,7 +19,7 @@ declare -A OWNER_TEAM=(
 declare -A REVIEW_TEAMS=(
   [fraud-backend]="team-mlops team-devops"
   [fraud-ml-research]="team-mlops"
-  [fraud-ml-serving]="team-datascience"
+  [fraud-ml-serving]="team-ml-engineer"
   [fraud-mlops-platform]="team-backend"
   [fraud-frontend]="team-backend"
 )

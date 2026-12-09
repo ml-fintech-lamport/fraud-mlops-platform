@@ -8,8 +8,8 @@ set -euo pipefail
 ORG="${ORG:-ml-fintech-lamport}"           # chosen organization name
 OWNER_LOGIN="${OWNER_LOGIN:-ouhaddousara}"  # you (P4), the org owner
 GH_P1="${GH_P1:-CHANGE_ME_P1}"              # backend
-GH_P2="${GH_P2:-CHANGE_ME_P2}"              # data scientist
-GH_P3="${GH_P3:-CHANGE_ME_P3}"              # ML engineer
+GH_P2="${GH_P2:-Alaa-Korchi}"              # ML engineer (training, statistics, MLflow)
+GH_P3="${GH_P3:-abdo-maski04}"              # MLOps engineer (deployment)
 GH_P4="${GH_P4:-$OWNER_LOGIN}"              # devops (you)
 GH_P5="${GH_P5:-CHANGE_ME_P5}"              # frontend
 VISIBILITY="${VISIBILITY:-public}"          # public: free branch protection
@@ -25,7 +25,7 @@ declare -A REPO=(
 # role -> team slug
 declare -A TEAM=(
   [p1]="team-backend"
-  [p2]="team-datascience"
+  [p2]="team-ml-engineer"
   [p3]="team-mlops"
   [p4]="team-devops"
   [p5]="team-frontend"
