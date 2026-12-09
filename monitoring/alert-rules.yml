@@ -1,0 +1,70 @@
+groups:
+  - name: fraud-platform
+    rules:
+      - alert: FraudServiceUnreachable
+        expr: |
+          max by (namespace, job) (
+            up{job=~"api-gateway|transaction-service|risk-management-service|customer-service|auth-service|audit-service|notification-service|ml-service|simulator-control"}
+          ) == 0
+          or absent(up{job="api-gateway"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'No reachable scrape target for {{ $labels.job }}'
+          description: Check Prometheus target discovery, the metrics port and pod readiness.
+
+      - alert: FraudGatewayHigh5xxRate
+        expr: |
+          (
+            sum by (namespace, job) (increase(http_server_requests_seconds_count{job="api-gateway", uri!~"/actuator.*", status=~"5.."}[5m]))
+            / sum by (namespace, job) (increase(http_server_requests_seconds_count{job="api-gateway", uri!~"/actuator.*"}[5m]))
+          ) > 0.05
+          and on (namespace, job)
+          sum by (namespace, job) (increase(http_server_requests_seconds_count{job="api-gateway", uri!~"/actuator.*"}[5m])) >= 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 5% of gateway requests returned HTTP 5xx
+          description: The threshold applies when at least 20 application requests were observed in the five-minute window.
+
+      - alert: FraudMlCircuitOpen
+        expr: |
+          max by (namespace, job) (risk_ml_circuit_state{job="risk-management-service", state=~"open|forced_open"}) == 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: The ML circuit is open on a risk-service replica
+          description: Check ml-service readiness and the risk fallback counters.
+
+      - alert: FraudOutboxBacklog
+        expr: |
+          max by (namespace, job) (outbox_pending_events{job=~"auth-service|customer-service|risk-management-service"}) > 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'More than 100 events await publication in {{ $labels.job }}'
+          description: Inspect the relay, broker connectivity and publication failures.
+
+      - alert: FraudOutboxPublishFailures
+        expr: |
+          sum by (namespace, job) (increase(outbox_publish_failures_total{job=~"auth-service|customer-service|risk-management-service"}[5m])) >= 3
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Repeated outbox publication failures in {{ $labels.job }}'
+          description: Check publisher confirms and the RabbitMQ bindings for this relay.
+
+      - alert: FraudDeadLettersWaiting
+        expr: |
+          max by (namespace, vhost, queue) (rabbitmq_queue_messages_ready{job="rabbitmq", vhost="fraud", queue=~".+[.]dlq"}) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Dead letters are waiting in {{ $labels.queue }}'
+          description: Check the owning consumer and its logs before replaying the messages.
