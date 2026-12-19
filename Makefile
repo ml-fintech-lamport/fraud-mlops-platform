@@ -69,3 +69,20 @@ compose-stats: ## Show CPU and memory of every container
 
 compose-smoke: compose-check ## Check that the whole stack answers
 > ./compose/smoke-test.sh $(BACKEND_DIR)
+
+.PHONY: k8s-preflight k8s-secrets k8s-data-up k8s-data-verify k8s-data-reset
+
+k8s-preflight: ## Read-only checks before deploying the data layer
+> ./k8s/scripts/preflight-data.sh $(BACKEND_DIR)
+
+k8s-secrets: ## Create or update the Secrets of namespace fraud from the local backend .env
+> ./k8s/scripts/make-secrets.sh $(BACKEND_DIR)
+
+k8s-data-up: ## Deploy namespace, Secrets, PostgreSQL and RabbitMQ
+> ./k8s/scripts/apply-data-layer.sh $(BACKEND_DIR)
+
+k8s-data-verify: ## Check PostgreSQL (7 databases) and RabbitMQ
+> ./k8s/scripts/verify-data-layer.sh
+
+k8s-data-reset: ## Delete namespace fraud AND all its volumes (asks for confirmation)
+> @read -p "Delete namespace fraud and ALL its data? Type yes: " a; [ "$$a" = "yes" ] && kubectl delete namespace fraud
