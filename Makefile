@@ -86,3 +86,16 @@ k8s-data-verify: ## Check PostgreSQL (7 databases) and RabbitMQ
 
 k8s-data-reset: ## Delete namespace fraud AND all its volumes (asks for confirmation)
 > @read -p "Delete namespace fraud and ALL its data? Type yes: " a; [ "$$a" = "yes" ] && kubectl delete namespace fraud
+
+# ---- phase 7c: MLflow server ----
+k8s-mlflow-build:
+> ./k8s/scripts/build-mlflow-image.sh
+
+k8s-mlflow-up:
+> ./k8s/scripts/apply-mlflow.sh
+
+k8s-mlflow-verify:
+> ./k8s/scripts/verify-mlflow.sh
+
+k8s-mlflow-user:
+> ./k8s/scripts/mlflow-add-user.sh $(MLFLOW_USER)
