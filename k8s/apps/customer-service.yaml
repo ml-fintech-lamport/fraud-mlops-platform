@@ -1,0 +1,138 @@
+# customer-service: customer records and risk profiles; verifies JWTs with the public key only.
+# Migrates customer_db itself at startup (Flyway, role customer_app). Creates no seed data.
+# Consumes transaction.evaluated from customer-profile.q and publishes customer.* events
+# through its outbox relay (RabbitMQ user svc-customer).
+# Secrets are mapped key by key: a pod only receives the passwords it needs.
+# Kept at 1 replica until the backend team confirms that 2 are safe.
+apiVersion: v1
+kind: Service
+metadata:
+  name: customer-service
+  namespace: fraud
+  labels:
+    app: customer-service
+    part-of: fraud-platform
+spec:
+  selector:
+    app: customer-service
+  ports:
+    - name: http
+      port: 8083
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: customer-service
+  namespace: fraud
+  labels:
+    app: customer-service
+    part-of: fraud-platform
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: customer-service
+  template:
+    metadata:
+      labels:
+        app: customer-service
+        part-of: fraud-platform
+    spec:
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: customer-service
+      containers:
+        - name: customer-service
+          image: fraud/customer-service:__BACKEND_TAG__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8083
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: DB_URL
+              value: jdbc:postgresql://postgres:5432/customer_db
+            - name: DB_USER
+              value: customer_app
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: CUSTOMER_DB_PASSWORD
+            - name: JWT_PUBLIC_KEY_PATH
+              value: /keys/public/k1.pem
+            - name: CUSTOMER_PROFILE_CONSUMER_ENABLED
+              value: "true"
+            - name: RISK_MEDIUM_THRESHOLD
+              value: "3"
+            - name: RISK_HIGH_THRESHOLD
+              value: "10"
+            - name: IMPORTED_OUTBOX_ENABLED
+              value: "true"
+            - name: RABBITMQ_HOST
+              value: rabbitmq
+            - name: RABBITMQ_USER
+              value: svc-customer
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: CUSTOMER_RABBIT_PASSWORD
+          # no JAVA_TOOL_OPTIONS: the image ENTRYPOINT already sets MaxRAMPercentage=75 and
+          # ExitOnOutOfMemoryError, and command-line flags win. The limit leaves 25% for non-heap.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 1280Mi
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: jwt-public
+              mountPath: /keys/public
+              readOnly: true
+      volumes:
+        - name: jwt-public
+          configMap:
+            name: jwt-public-keys

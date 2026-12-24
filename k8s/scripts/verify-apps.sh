@@ -47,6 +47,10 @@ for svc in "${SERVICES[@]}"; do
         "http://127.0.0.1:$lp/api/v1/auth/login")"
       [ "$code" = "401" ] && ok "login with an unknown account is refused (401)" || bad "login probe returned HTTP $code (expected 401)"
     fi
+    if [ "$svc" = "customer-service" ]; then
+      code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$lp/api/v1/customers")"
+      [ "$code" = "401" ] && ok "customer list without a token is refused (401)" || bad "unauthenticated list returned HTTP $code (expected 401)"
+    fi
   fi
 done
 
@@ -85,6 +89,23 @@ if [[ " ${SERVICES[*]} " == *" auth-service "* ]]; then
     [ "$seen" = "$total" ] && ok "audit_log holds all $total user.created events (end to end)" \
       || bad "audit_log holds '$seen' of $total user.created events"
   fi
+fi
+
+if [[ " ${SERVICES[*]} " == *" customer-service "* ]]; then
+  echo "== customer data and queue checks"
+  n="$(psql_db customer_db "SELECT count(*) FROM flyway_schema_history WHERE success;")"
+  [ "$n" = "4" ] && ok "4 Flyway migrations applied" || bad "successful migrations: '$n' (expected 4)"
+  n="$(psql_db customer_db "SELECT count(*) FROM outbox_events WHERE published_at IS NULL;")"
+  [ "$n" = "0" ] && ok "customer outbox has no pending event" || bad "customer outbox pending: '$n'"
+
+  # a consumer on the queue proves CUSTOMER_PROFILE_CONSUMER_ENABLED and the svc-customer login
+  queues="$(kubectl -n "$NS" exec rabbitmq-0 -- rabbitmqctl -q list_queues -p fraud name messages consumers 2>/dev/null)"
+  c="$(awk '$1=="customer-profile.q"{print $3}' <<<"$queues")"
+  [ "${c:-0}" -ge 1 ] && ok "customer-profile.q has $c consumer(s)" || bad "customer-profile.q has no consumer"
+  for q in customer-profile.q customer-profile.q.dlq; do
+    m="$(awk -v q="$q" '$1==q{print $2}' <<<"$queues")"
+    [ "$m" = "0" ] && ok "$q is empty" || bad "$q holds '$m' message(s)"
+  done
 fi
 
 echo
