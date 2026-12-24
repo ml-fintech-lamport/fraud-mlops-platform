@@ -1,0 +1,127 @@
+# audit-service: consumes events from RabbitMQ (audit.q) and writes the append-only audit log.
+# Runs as audit_app (INSERT + SELECT only); tables and triggers come from the audit-migrate Job.
+# Secrets are mapped key by key: a pod only receives the passwords it needs.
+apiVersion: v1
+kind: Service
+metadata:
+  name: audit-service
+  namespace: fraud
+  labels:
+    app: audit-service
+    part-of: fraud-platform
+spec:
+  selector:
+    app: audit-service
+  ports:
+    - name: http
+      port: 8085
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: audit-service
+  namespace: fraud
+  labels:
+    app: audit-service
+    part-of: fraud-platform
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: audit-service
+  template:
+    metadata:
+      labels:
+        app: audit-service
+        part-of: fraud-platform
+    spec:
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: audit-service
+      containers:
+        - name: audit-service
+          image: fraud/audit-service:__BACKEND_TAG__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8085
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: DB_URL
+              value: jdbc:postgresql://postgres:5432/audit_db
+            - name: DB_USER
+              value: audit_app
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: AUDIT_DB_PASSWORD
+            - name: JWT_PUBLIC_KEYS_DIR
+              value: /keys/public
+            - name: RABBITMQ_HOST
+              value: rabbitmq
+            - name: RABBITMQ_USER
+              value: svc-audit
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: AUDIT_RABBIT_PASSWORD
+            - name: JAVA_TOOL_OPTIONS
+              value: "-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: jwt-public
+              mountPath: /keys/public
+              readOnly: true
+      volumes:
+        - name: jwt-public
+          configMap:
+            name: jwt-public-keys

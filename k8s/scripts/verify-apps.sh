@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Verify backend application services deployed in namespace fraud.
+# Usage: k8s/scripts/verify-apps.sh [service ...]      (default: audit-service)
+# Read-only. Passwords are never printed.
+set -uo pipefail
+
+NS=fraud
+SERVICES=("$@")
+[ "${#SERVICES[@]}" -eq 0 ] && SERVICES=(audit-service)
+FAILED=0
+PF_PIDS=()
+trap 'for p in "${PF_PIDS[@]:-}"; do kill "$p" 2>/dev/null; done' EXIT
+
+ok()   { echo "OK    $*"; }
+bad()  { echo "FAIL  $*"; FAILED=1; }
+
+declare -A PORT=( [transaction-service]=8081 [risk-management-service]=8082 [customer-service]=8083
+                  [auth-service]=8084 [audit-service]=8085 [notification-service]=8086 [api-gateway]=9090 )
+psql_audit() { printf '%s\n' "$1" | kubectl -n "$NS" exec -i postgres-0 -- psql -U postgres -d audit_db -At 2>&1; }
+
+for svc in "${SERVICES[@]}"; do
+  echo "== $svc"
+  want="$(kubectl -n "$NS" get deploy "$svc" -o jsonpath='{.spec.replicas}' 2>/dev/null)"
+  have="$(kubectl -n "$NS" get deploy "$svc" -o jsonpath='{.status.readyReplicas}' 2>/dev/null)"
+  [ -n "$want" ] && [ "${have:-0}" = "$want" ] && ok "deployment ready ($have/$want)" || { bad "deployment not ready (${have:-0}/${want:-?})"; continue; }
+
+  uid="$(kubectl -n "$NS" get pod -l "app=$svc" -o jsonpath='{.items[0].spec.securityContext.runAsUser}')"
+  [ "$uid" = "10001" ] && ok "pod runs as uid 10001" || bad "pod runs as uid '$uid'"
+
+  port="${PORT[$svc]:-}"
+  if [ -n "$port" ]; then
+    lp=$((20000 + RANDOM % 20000))
+    kubectl -n "$NS" port-forward "svc/$svc" "$lp:$port" >/dev/null 2>&1 &
+    PF_PIDS+=("$!")
+    for _ in $(seq 1 20); do curl -fs "http://127.0.0.1:$lp/actuator/health/liveness" >/dev/null 2>&1 && break; sleep 1; done
+    live="$(curl -fs "http://127.0.0.1:$lp/actuator/health/liveness" || true)"
+    ready="$(curl -fs "http://127.0.0.1:$lp/actuator/health/readiness" || true)"
+    prom="$(curl -fs "http://127.0.0.1:$lp/actuator/prometheus" 2>/dev/null || true)"
+    grep -q '"status":"UP"' <<<"$live" && ok "liveness UP" || bad "liveness not UP"
+    grep -q '"status":"UP"' <<<"$ready" && ok "readiness UP (includes the database)" || bad "readiness not UP"
+    grep -q '^jvm_memory' <<<"$prom" && ok "prometheus metrics exposed" || echo "INFO  /actuator/prometheus not readable without credentials (check later with Prometheus)"
+  fi
+done
+
+if [[ " ${SERVICES[*]} " == *" audit-service "* ]]; then
+  echo "== audit data checks"
+  n="$(psql_audit "SELECT count(*) FROM pg_trigger WHERE tgname='audit_immutable' AND NOT tgisinternal;")"
+  [ "$n" = "1" ] && ok "trigger audit_immutable present" || bad "trigger audit_immutable: '$n'"
+  p="$(psql_audit "SELECT has_table_privilege('audit_app','audit_log','INSERT'), has_table_privilege('audit_app','audit_log','SELECT'), has_table_privilege('audit_app','audit_log','UPDATE'), has_table_privilege('audit_app','audit_log','DELETE');")"
+  [ "$p" = "t|t|f|f" ] && ok "audit_app has INSERT+SELECT only on audit_log" || bad "audit_app privileges on audit_log: '$p' (expected t|t|f|f)"
+  consumers="$(kubectl -n "$NS" exec rabbitmq-0 -- rabbitmqctl -q list_consumers -p fraud 2>/dev/null || true)"
+  c="$(awk '$1=="audit.q"' <<<"$consumers" | wc -l)"
+  [ "$c" -ge 1 ] && ok "audit.q has $c consumer(s): svc-audit authenticated on RabbitMQ" || bad "audit.q has no consumer"
+fi
+
+echo
+if [ "$FAILED" -eq 0 ]; then echo "RESULT: apps healthy (${SERVICES[*]})"; else echo "RESULT: FAILED"; exit 1; fi

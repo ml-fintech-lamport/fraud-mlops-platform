@@ -1,0 +1,57 @@
+# One-shot Job: applies the audit_db migrations as the owner role, then exits.
+# Same image and version as audit-service; "--migrate" makes the process migrate and stop
+# (see the backend compose.yaml, service audit-migrate). The API pod never gets owner rights.
+# Jobs are immutable: scripts delete and recreate it on every run.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: audit-migrate
+  namespace: fraud
+  labels:
+    app: audit-migrate
+    part-of: fraud-platform
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app: audit-migrate
+        part-of: fraud-platform
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: fraud/audit-service:__BACKEND_TAG__
+          imagePullPolicy: IfNotPresent
+          args: ["--migrate"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: DB_URL
+              value: jdbc:postgresql://postgres:5432/audit_db
+            - name: DB_USER
+              value: audit_owner
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: AUDIT_OWNER_PASSWORD
+            - name: JAVA_TOOL_OPTIONS
+              value: "-XX:MaxRAMPercentage=60"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi

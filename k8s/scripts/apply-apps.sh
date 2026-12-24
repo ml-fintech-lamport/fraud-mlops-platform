@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Deploy backend application services into namespace fraud.
+# Usage: k8s/scripts/apply-apps.sh [service ...]      (default: audit-service)
+#
+# For each service: checks its images and Secret keys, then (if k8s/apps/<service>-migrate*.yaml
+# exists) runs the migration Job to completion, then applies the Deployment and waits for it.
+# Passwords are never printed: only Secret key NAMES are checked.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+APPS="$ROOT/k8s/apps"
+BACKEND="$ROOT/modules/backend"
+NS=fraud
+K3D_CLUSTER="${K3D_CLUSTER:-fraud}"
+TAG="$(git -C "$BACKEND" rev-parse --short HEAD)"
+
+SERVICES=("$@")
+[ "${#SERVICES[@]}" -eq 0 ] && SERVICES=(audit-service)
+
+fail() { echo "FAIL  $*"; exit 1; }
+render() { sed "s/__BACKEND_TAG__/$TAG/g" "$1"; }
+
+echo "== preconditions"
+kubectl get namespace "$NS" >/dev/null 2>&1 || fail "namespace $NS not found (run: make k8s-data-up)"
+kubectl -n "$NS" get svc postgres rabbitmq >/dev/null 2>&1 || fail "services postgres/rabbitmq not found (run: make k8s-data-up)"
+kubectl -n "$NS" get secret backend-env >/dev/null 2>&1 || fail "secret backend-env not found (run: make k8s-secrets)"
+SECRET_KEYS="$(kubectl -n "$NS" get secret backend-env -o json | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin).get("data",{})))')"
+
+for svc in "${SERVICES[@]}"; do
+  [ -f "$APPS/$svc.yaml" ] || fail "no manifest k8s/apps/$svc.yaml"
+  # every Secret key referenced by the manifests must exist (names only, no values)
+  for key in $(cat "$APPS/$svc.yaml" "$APPS"/"${svc%-service}"-migrate.yaml 2>/dev/null | awk '$1=="key:"{print $2}' | sort -u); do
+    grep -qx "$key" <<<"$SECRET_KEYS" || fail "secret backend-env has no key $key"
+  done
+  docker image inspect "fraud/$svc:$TAG" >/dev/null 2>&1 \
+    || fail "image fraud/$svc:$TAG not built (run: ./k8s/scripts/build-backend-images.sh)"
+  node_images="$(docker exec "k3d-$K3D_CLUSTER-agent-0" crictl images 2>/dev/null || true)"
+  if ! grep -q "fraud/$svc" <<<"$node_images"; then
+    echo "WARN  fraud/$svc:$TAG not seen in the cluster nodes: if the pod stays in ImagePullBackOff, run ./k8s/scripts/build-backend-images.sh --import"
+  fi
+done
+
+echo "== configmap jwt-public-keys (public keys only)"
+PUB="$BACKEND/.secrets/jwt/public"
+[ -d "$PUB" ] || fail "$PUB not found"
+if grep -rlq "PRIVATE KEY" "$PUB"; then fail "a private key is in $PUB: refusing to publish it as a ConfigMap"; fi
+kubectl -n "$NS" create configmap jwt-public-keys --from-file="$PUB" --dry-run=client -o yaml | kubectl apply -f -
+
+for svc in "${SERVICES[@]}"; do
+  migrate="$APPS/${svc%-service}-migrate.yaml"
+  if [ -f "$migrate" ]; then
+    job="${svc%-service}-migrate"
+    echo "== job/$job (runs to completion before $svc starts)"
+    kubectl -n "$NS" delete job "$job" --ignore-not-found --wait=true >/dev/null
+    render "$migrate" | kubectl apply -f -
+    if ! kubectl -n "$NS" wait --for=condition=complete "job/$job" --timeout=240s; then
+      echo "---- logs of job/$job"
+      kubectl -n "$NS" logs "job/$job" --tail=40 || true
+      fail "job $job did not complete"
+    fi
+  fi
+
+  echo "== $svc"
+  render "$APPS/$svc.yaml" | kubectl apply -f -
+  if ! kubectl -n "$NS" rollout status "deployment/$svc" --timeout=300s; then
+    echo "---- diagnostics for $svc"
+    kubectl -n "$NS" get pods -l "app=$svc" -o wide || true
+    kubectl -n "$NS" logs "deploy/$svc" --tail=40 || true
+    kubectl -n "$NS" describe pod -l "app=$svc" | tail -25 || true
+    fail "$svc not ready"
+  fi
+done
+
+echo
+kubectl -n "$NS" get pods -l part-of=fraud-platform
+echo "APPS UP: ${SERVICES[*]} (next: make k8s-apps-verify)"
