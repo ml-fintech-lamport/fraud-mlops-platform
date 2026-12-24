@@ -99,3 +99,16 @@ k8s-mlflow-verify:
 
 k8s-mlflow-user:
 > ./k8s/scripts/mlflow-add-user.sh $(MLFLOW_USER)
+
+# ---- phase 7b: application services ----
+k8s-apps-build:
+> ./k8s/scripts/build-backend-images.sh
+
+k8s-apps-import:
+> ./k8s/scripts/build-backend-images.sh --import
+
+k8s-apps-up:
+> ./k8s/scripts/apply-apps.sh $(APPS)
+
+k8s-apps-verify:
+> ./k8s/scripts/verify-apps.sh $(APPS)
