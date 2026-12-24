@@ -16,7 +16,8 @@ bad()  { echo "FAIL  $*"; FAILED=1; }
 
 declare -A PORT=( [transaction-service]=8081 [risk-management-service]=8082 [customer-service]=8083
                   [auth-service]=8084 [audit-service]=8085 [notification-service]=8086 [api-gateway]=9090 )
-psql_audit() { printf '%s\n' "$1" | kubectl -n "$NS" exec -i postgres-0 -- psql -U postgres -d audit_db -At 2>&1; }
+psql_db() { printf '%s\n' "$2" | kubectl -n "$NS" exec -i postgres-0 -- psql -U postgres -d "$1" -At 2>&1; }
+psql_audit() { psql_db audit_db "$1"; }
 
 for svc in "${SERVICES[@]}"; do
   echo "== $svc"
@@ -39,6 +40,13 @@ for svc in "${SERVICES[@]}"; do
     grep -q '"status":"UP"' <<<"$live" && ok "liveness UP" || bad "liveness not UP"
     grep -q '"status":"UP"' <<<"$ready" && ok "readiness UP (includes the database)" || bad "readiness not UP"
     grep -q '^jvm_memory' <<<"$prom" && ok "prometheus metrics exposed" || echo "INFO  /actuator/prometheus not readable without credentials (check later with Prometheus)"
+    if [ "$svc" = "auth-service" ]; then
+      # unknown account: proves endpoint + database, changes no failure counter and uses no secret
+      code="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+        -d '{"email":"verify-probe@example.invalid","password":"not-a-real-password"}' \
+        "http://127.0.0.1:$lp/api/v1/auth/login")"
+      [ "$code" = "401" ] && ok "login with an unknown account is refused (401)" || bad "login probe returned HTTP $code (expected 401)"
+    fi
   fi
 done
 
@@ -51,6 +59,32 @@ if [[ " ${SERVICES[*]} " == *" audit-service "* ]]; then
   consumers="$(kubectl -n "$NS" exec rabbitmq-0 -- rabbitmqctl -q list_consumers -p fraud 2>/dev/null || true)"
   c="$(awk '$1=="audit.q"' <<<"$consumers" | wc -l)"
   [ "$c" -ge 1 ] && ok "audit.q has $c consumer(s): svc-audit authenticated on RabbitMQ" || bad "audit.q has no consumer"
+fi
+
+if [[ " ${SERVICES[*]} " == *" auth-service "* ]]; then
+  echo "== auth data and event checks"
+  n="$(psql_db auth_db "SELECT count(*) FROM users WHERE email IN ('system@bank.internal','analyst1@bank.internal','analyst2@bank.internal','admin@bank.internal','transaction-service@service.internal');")"
+  [ "$n" = "5" ] && ok "5 bootstrap accounts present" || bad "bootstrap accounts: '$n' (expected 5)"
+
+  # end to end: auth outbox -> fraud.events -> audit.q -> audit-service -> audit_log
+  ids="$(psql_db auth_db "SELECT event_id FROM outbox_events WHERE routing_key='user.created';")"
+  total="$(grep -cE '^[0-9a-f-]{36}$' <<<"$ids")"
+  if [ "$total" -lt 4 ]; then
+    bad "user.created events in the auth outbox: $total (expected at least 4)"
+  else
+    list="$(grep -E '^[0-9a-f-]{36}$' <<<"$ids" | sed "s/.*/'&'/" | paste -sd,)"
+    pending=""
+    seen=""
+    for _ in $(seq 1 20); do
+      pending="$(psql_db auth_db "SELECT count(*) FROM outbox_events WHERE published_at IS NULL;")"
+      seen="$(psql_audit "SELECT count(*) FROM audit_log WHERE action='USER_CREATED' AND event_id::text IN ($list);")"
+      [ "$pending" = "0" ] && [ "$seen" = "$total" ] && break
+      sleep 1
+    done
+    [ "$pending" = "0" ] && ok "auth outbox fully published" || bad "auth outbox still has '$pending' pending event(s)"
+    [ "$seen" = "$total" ] && ok "audit_log holds all $total user.created events (end to end)" \
+      || bad "audit_log holds '$seen' of $total user.created events"
+  fi
 fi
 
 echo

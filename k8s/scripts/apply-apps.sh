@@ -32,6 +32,12 @@ for svc in "${SERVICES[@]}"; do
   for key in $(cat "$APPS/$svc.yaml" "$APPS"/"${svc%-service}"-migrate.yaml 2>/dev/null | awk '$1=="key:"{print $2}' | sort -u); do
     grep -qx "$key" <<<"$SECRET_KEYS" || fail "secret backend-env has no key $key"
   done
+  # the private key is mounted with subPath: a missing key name would mount an empty directory
+  if grep -q 'secretName: jwt-private-key' "$APPS/$svc.yaml"; then
+    kubectl -n "$NS" get secret jwt-private-key -o json 2>/dev/null \
+      | python3 -c 'import json,sys; sys.exit(0 if "k1-private.pem" in json.load(sys.stdin).get("data",{}) else 1)' \
+      || fail "secret jwt-private-key has no key k1-private.pem (run: make k8s-secrets)"
+  fi
   docker image inspect "fraud/$svc:$TAG" >/dev/null 2>&1 \
     || fail "image fraud/$svc:$TAG not built (run: ./k8s/scripts/build-backend-images.sh)"
   node_images="$(docker exec "k3d-$K3D_CLUSTER-agent-0" crictl images 2>/dev/null || true)"
