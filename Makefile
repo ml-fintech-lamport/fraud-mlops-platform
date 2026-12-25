@@ -112,3 +112,11 @@ k8s-apps-up:
 
 k8s-apps-verify:
 > ./k8s/scripts/verify-apps.sh $(APPS)
+
+.PHONY: k8s-backup-up k8s-backup-test
+
+k8s-backup-up: ## Nightly PostgreSQL and MLflow artifact backup
+> ./k8s/scripts/apply-backup.sh
+
+k8s-backup-test:
+> ./k8s/scripts/backup-restore-test.sh
