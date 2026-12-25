@@ -26,7 +26,8 @@ for svc in "${SERVICES[@]}"; do
   [ -n "$want" ] && [ "${have:-0}" = "$want" ] && ok "deployment ready ($have/$want)" || { bad "deployment not ready (${have:-0}/${want:-?})"; continue; }
 
   uid="$(kubectl -n "$NS" get pod -l "app=$svc" -o jsonpath='{.items[0].spec.securityContext.runAsUser}')"
-  [ "$uid" = "10001" ] && ok "pod runs as uid 10001" || bad "pod runs as uid '$uid'"
+  want_uid=10001; [ "$svc" = "frontend" ] && want_uid=101
+  [ "$uid" = "$want_uid" ] && ok "pod runs as uid $want_uid" || bad "pod runs as uid '$uid' (expected $want_uid)"
 
   port="${PORT[$svc]:-}"
   if [ -n "$port" ]; then
@@ -221,6 +222,22 @@ if [[ " ${SERVICES[*]} " == *" simulator-control "* ]]; then
     && ok "demo dataset loads" || bad "demo dataset missing or invalid"
   kubectl -n "$NS" exec deploy/simulator-control -- python -c 'import os,sys; sys.exit(0 if os.environ.get("SIM_PASSWORD") else 1)' >/dev/null 2>&1 \
     && ok "SYSTEM password is set (not printed)" || bad "SYSTEM password not set"
+fi
+
+if [[ " ${SERVICES[*]} " == *" frontend "* ]]; then
+  echo "== frontend checks"
+  lp=$((20000 + RANDOM % 20000))
+  kubectl -n "$NS" port-forward svc/frontend "$lp:8088" >/dev/null 2>&1 &
+  PF_PIDS+=("$!")
+  base="http://127.0.0.1:$lp"
+  for _ in $(seq 1 20); do curl -fs "$base/" >/dev/null 2>&1 && break; sleep 1; done
+  grep -qi '<!doctype html' <<<"$(curl -fs "$base/" || true)" && ok "console page served" || bad "console page not served"
+  grep -qi '^content-security-policy:' <<<"$(curl -fsI "$base/" || true)" && ok "security headers present" || bad "Content-Security-Policy header missing"
+  grep -q '"apiBase"' <<<"$(curl -fs "$base/config.json" || true)" && ok "config.json served" || bad "config.json not served"
+  code="$(curl -s -o /dev/null -w '%{http_code}' "$base/some/console/route")"
+  [ "$code" = "200" ] && ok "deep links fall back to the console page" || bad "deep link returned HTTP $code (expected 200)"
+  code="$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/customers")"
+  [ "$code" = "401" ] && ok "/api is proxied to the gateway (401 without a token)" || bad "proxied API call returned HTTP $code (expected 401)"
 fi
 
 echo
