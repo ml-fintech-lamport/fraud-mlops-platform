@@ -7,6 +7,7 @@ set -euo pipefail
 
 NS="hpa-demo"
 DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC2329 # called by the EXIT trap below
 cleanup() { kubectl delete namespace "$NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 

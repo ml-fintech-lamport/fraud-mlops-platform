@@ -14,7 +14,7 @@ fail() { echo "FAIL  $*"; exit 1; }
 run_smoke() {
   out="$(kubectl -n "$NS" exec -i deploy/mlflow -- python - "$@" < k8s/scripts/mlflow-smoke.py 2>&1 || true)"
   echo "$out" | grep -E '^(OK|FAIL)' || true
-  if echo "$out" | grep -q '^FAIL' || ! echo "$out" | grep -q '^EXPERIMENT_ID='; then
+  if grep -q '^FAIL' <<<"$out" || ! grep -q '^EXPERIMENT_ID=' <<<"$out"; then
     echo "$out" | tail -12
     fail "smoke test failed"
   fi

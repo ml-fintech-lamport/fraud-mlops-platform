@@ -1,0 +1,4 @@
+# SC2015 (A && B || C is not if-then-else) is disabled on purpose: the check scripts use
+# "test && ok ... || bad ...", where ok only prints and always succeeds, so bad cannot run after ok.
+# Every other finding stays enabled.
+disable=SC2015
