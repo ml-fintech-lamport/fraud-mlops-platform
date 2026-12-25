@@ -28,6 +28,10 @@ kubectl -n "$NS" rollout status deployment/mlflow --timeout=60s >/dev/null \
 uid="$(kubectl -n "$NS" exec deploy/mlflow -- id -u)"
 [ "$uid" = "10001" ] && ok "server runs as uid 10001" || fail "unexpected uid $uid"
 
+# Read the file the server process really uses: a new "kubectl exec" shell does not see its path.
+perm="$(kubectl -n "$NS" exec deploy/mlflow -- sh -c 'f=$(tr "\0" "\n" </proc/1/environ | sed -n "s/^MLFLOW_AUTH_CONFIG_PATH=//p"); sed -n "s/^default_permission = //p" "$f"')"
+[ "$perm" = "READ" ] && ok "default permission is READ" || fail "default permission is '$perm' (expected READ)"
+
 echo "== database"
 tables="$(kubectl -n "$NS" exec postgres-0 -- psql -U postgres -d mlflow -tAc "select count(*) from information_schema.tables where table_name in ('experiments','runs','users')")"
 [ "$tables" = "3" ] && ok "tracking tables and auth tables exist in database mlflow" \

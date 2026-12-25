@@ -81,6 +81,9 @@ spec:
               value: /mlartifacts
             - name: MLFLOW_WORKERS
               value: "1"
+            # Accounts read everything by default; write access is granted per experiment.
+            - name: MLFLOW_AUTH_DEFAULT_PERMISSION
+              value: READ
             - name: MLFLOW_SERVER_ENABLE_JOB_EXECUTION
               value: "false"
             - name: MLFLOW_DISABLE_TELEMETRY
