@@ -1,0 +1,63 @@
+# One-shot Job: the passwords reach the pod through secretKeyRef, so no operator reads them.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: e2e-transaction
+  namespace: fraud
+  labels:
+    app: e2e-transaction
+    part-of: fraud-platform
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 180
+  template:
+    metadata:
+      labels:
+        app: e2e-transaction
+        part-of: fraud-platform
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: e2e-transaction
+          image: fraud/ml-service:__BACKEND_TAG__
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-I", "/e2e/e2e_transaction.py"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: BOOTSTRAP_ADMIN_PASSWORD
+            - name: SYSTEM_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: BOOTSTRAP_SYSTEM_PASSWORD
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          volumeMounts:
+            - name: script
+              mountPath: /e2e
+              readOnly: true
+      volumes:
+        - name: script
+          configMap:
+            name: e2e-transaction
