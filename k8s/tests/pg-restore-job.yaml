@@ -1,0 +1,115 @@
+# Restore test: a throwaway PostgreSQL inside the pod, on an emptyDir. The running database is not used.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: pg-restore-test
+  namespace: fraud
+  labels:
+    app: pg-restore-test
+    part-of: fraud-platform
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: pg-restore-test
+        part-of: fraud-platform
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: run
+          image: postgres:17-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "/scripts/pg_restore_test.sh"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: AUTH_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-env
+                  key: AUTH_DB_PASSWORD
+            - name: CUSTOMER_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-env
+                  key: CUSTOMER_DB_PASSWORD
+            - name: TRANSACTION_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-env
+                  key: TRANSACTION_DB_PASSWORD
+            - name: RISK_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-env
+                  key: RISK_DB_PASSWORD
+            - name: AUDIT_OWNER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-env
+                  key: AUDIT_OWNER_PASSWORD
+            - name: AUDIT_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-env
+                  key: AUDIT_DB_PASSWORD
+            - name: NOTIFICATION_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-env
+                  key: NOTIFICATION_DB_PASSWORD
+            - name: BACKUP_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-env
+                  key: BACKUP_DB_PASSWORD
+            - name: MLFLOW_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mlflow-db
+                  key: MLFLOW_DB_PASSWORD
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 768Mi
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: backups
+              mountPath: /backups
+              readOnly: true
+            - name: work
+              mountPath: /work
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: scripts
+          configMap:
+            name: pg-backup-scripts
+        - name: backups
+          persistentVolumeClaim:
+            claimName: pg-backups
+            readOnly: true
+        - name: work
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: tmp
+          emptyDir: {}

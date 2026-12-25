@@ -1,0 +1,97 @@
+# Nightly backup at 02:00 (controller time zone). The volume is on the same physical disk as the
+# data: it covers deletion and corruption, not the loss of the machine.
+# The pod mounts mlflow-artifacts read-only, so it is scheduled on the node that holds that volume.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pg-backups
+  namespace: fraud
+  labels:
+    part-of: fraud-platform
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pg-backup
+  namespace: fraud
+  labels:
+    app: pg-backup
+    part-of: fraud-platform
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 43200
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            app: pg-backup
+            part-of: fraud-platform
+        spec:
+          restartPolicy: Never
+          enableServiceLinks: false
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            fsGroup: 70
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: run
+              image: postgres:17-alpine
+              imagePullPolicy: IfNotPresent
+              command: ["sh", "/scripts/pg_backup.sh"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              env:
+                - name: PGHOST
+                  value: postgres
+                - name: PGUSER
+                  value: backup_reader
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-env
+                      key: BACKUP_DB_PASSWORD
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: backups
+                  mountPath: /backups
+                - name: artifacts
+                  mountPath: /mlartifacts
+                  readOnly: true
+          volumes:
+            - name: scripts
+              configMap:
+                name: pg-backup-scripts
+            - name: backups
+              persistentVolumeClaim:
+                claimName: pg-backups
+            - name: artifacts
+              persistentVolumeClaim:
+                claimName: mlflow-artifacts
+                readOnly: true
