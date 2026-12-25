@@ -1,0 +1,140 @@
+# simulator-control: ADMIN-only control plane of the traffic simulator.
+# It sends nothing when it starts. Only an ADMIN request (run, manual transaction, known case)
+# makes it log in as system@bank.internal and call the gateway, which routes to
+# transaction-service. Those transactions are written to the databases like real ones.
+# One replica, replaced not surged: runs and counters live in the process.
+# Run reports are kept in an emptyDir and are lost with the pod.
+apiVersion: v1
+kind: Service
+metadata:
+  name: simulator-control
+  namespace: fraud
+  labels:
+    app: simulator-control
+    part-of: fraud-platform
+spec:
+  selector:
+    app: simulator-control
+  ports:
+    - name: http
+      port: 8087
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: simulator-control
+  namespace: fraud
+  labels:
+    app: simulator-control
+    part-of: fraud-platform
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: simulator-control
+  template:
+    metadata:
+      labels:
+        app: simulator-control
+        part-of: fraud-platform
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: simulator-control
+          image: fraud/simulator-control:__BACKEND_TAG__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8087
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: SIM_GATEWAY_URL
+              value: http://api-gateway:8080
+            - name: SIM_USER
+              value: system@bank.internal
+            - name: SIM_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: BOOTSTRAP_SYSTEM_PASSWORD
+            - name: JWT_PUBLIC_KEYS_DIR
+              value: /keys/public
+            - name: SIM_DATA_DIR
+              value: /data
+            - name: SIM_REPORT_DIR
+              value: /reports
+            - name: SIM_MAX_RATE
+              value: "20"
+            - name: SIM_MAX_DURATION
+              value: "300"
+            - name: SIM_ALLOW_LOAD
+              value: "false"
+            - name: SIM_WORKERS
+              value: "8"
+            - name: SIM_HTTP_TIMEOUT
+              value: "15"
+          resources:
+            requests:
+              cpu: 20m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 3
+            failureThreshold: 20
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: jwt-public
+              mountPath: /keys/public
+              readOnly: true
+            - name: data
+              mountPath: /data
+              readOnly: true
+            - name: reports
+              mountPath: /reports
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: jwt-public
+          configMap:
+            name: jwt-public-keys
+        - name: data
+          configMap:
+            name: simulator-data
+        - name: reports
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 32Mi

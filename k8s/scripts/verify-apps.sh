@@ -206,5 +206,22 @@ if [[ " ${SERVICES[*]} " == *" ml-service "* ]]; then
   grep -q '^ml_predictions_total' <<<"$(curl -fs "$base/metrics" || true)" && ok "prometheus metrics exposed on /metrics" || bad "/metrics not readable"
 fi
 
+if [[ " ${SERVICES[*]} " == *" simulator-control "* ]]; then
+  echo "== simulator-control checks (no run is started, nothing is sent)"
+  lp=$((20000 + RANDOM % 20000))
+  kubectl -n "$NS" port-forward svc/simulator-control "$lp:8087" >/dev/null 2>&1 &
+  PF_PIDS+=("$!")
+  base="http://127.0.0.1:$lp"
+  for _ in $(seq 1 20); do curl -fs "$base/health" >/dev/null 2>&1 && break; sleep 1; done
+  grep -q '"status":"UP"' <<<"$(curl -fs "$base/health" || true)" && ok "health UP" || bad "health not UP"
+  code="$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/simulator/capabilities")"
+  [ "$code" = "401" ] && ok "capabilities without a token are refused (401)" || bad "unauthenticated capabilities returned HTTP $code (expected 401)"
+  grep -q '^# TYPE' <<<"$(curl -fs "$base/metrics" || true)" && ok "prometheus metrics exposed on /metrics" || bad "/metrics not readable"
+  kubectl -n "$NS" exec deploy/simulator-control -- python -c 'import sys; from simulator.data import Dataset; sys.exit(0 if Dataset("/data").unavailable is None else 1)' >/dev/null 2>&1 \
+    && ok "demo dataset loads" || bad "demo dataset missing or invalid"
+  kubectl -n "$NS" exec deploy/simulator-control -- python -c 'import os,sys; sys.exit(0 if os.environ.get("SIM_PASSWORD") else 1)' >/dev/null 2>&1 \
+    && ok "SYSTEM password is set (not printed)" || bad "SYSTEM password not set"
+fi
+
 echo
 if [ "$FAILED" -eq 0 ]; then echo "RESULT: apps healthy (${SERVICES[*]})"; else echo "RESULT: FAILED"; exit 1; fi
