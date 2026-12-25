@@ -73,7 +73,8 @@ kubectl -n "$NS" create secret generic rabbitmq-definitions \
 echo "secret/rabbitmq-definitions (1 key)"
 
 # JWT: private key for auth-service only, public keys for everybody (public keys are not secret)
-priv="$(ls "$BACKEND_DIR"/.secrets/jwt/*-private.pem | head -n1)"
+priv="$(find "$BACKEND_DIR/.secrets/jwt" -maxdepth 1 -name '*-private.pem' | sort | head -n1)"
+[ -n "$priv" ] || { echo "FAIL  no JWT private key in $BACKEND_DIR/.secrets/jwt" >&2; exit 1; }
 kubectl -n "$NS" create secret generic jwt-private-key --from-file="$(basename "$priv")=$priv" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 echo "secret/jwt-private-key ($(basename "$priv"))"

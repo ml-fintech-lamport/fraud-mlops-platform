@@ -229,7 +229,8 @@ for path in sys.argv[1:]:
 for m in sorted(seen):
     print(f"{m}\t{','.join(sorted(seen[m]))}")
 PY
-  python3 "$OUT/extract.py" $RULE_FILES $DASH_FILES | tee "$OUT/metrics-used.tsv"
+  mapfile -t metric_files < <(printf '%s\n%s\n' "$RULE_FILES" "$DASH_FILES" | sed '/^$/d')
+  python3 "$OUT/extract.py" "${metric_files[@]}" | tee "$OUT/metrics-used.tsv"
   cp "$OUT/metrics-used.tsv" "$HOME/work/review/${REPO}-pr${PR}-metrics.tsv"
   echo "(saved to ~/work/review/${REPO}-pr${PR}-metrics.tsv)"
 fi

@@ -30,9 +30,9 @@ SECRET_KEYS="$(kubectl -n "$NS" get secret backend-env -o json | python3 -c 'imp
 for svc in "${SERVICES[@]}"; do
   [ -f "$APPS/$svc.yaml" ] || fail "no manifest k8s/apps/$svc.yaml"
   # every Secret key referenced by the manifests must exist (names only, no values)
-  for key in $(cat "$APPS/$svc.yaml" "$APPS"/"${svc%-service}"-migrate.yaml 2>/dev/null | awk '$1=="key:"{print $2}' | sort -u); do
+  while IFS= read -r key; do
     grep -qx "$key" <<<"$SECRET_KEYS" || fail "secret backend-env has no key $key"
-  done
+  done < <(cat "$APPS/$svc.yaml" "$APPS"/"${svc%-service}"-migrate.yaml 2>/dev/null | awk '$1=="key:"{print $2}' | sort -u)
   # the private key is mounted with subPath: a missing key name would mount an empty directory
   if grep -q 'secretName: jwt-private-key' "$APPS/$svc.yaml"; then
     kubectl -n "$NS" get secret jwt-private-key -o json 2>/dev/null \

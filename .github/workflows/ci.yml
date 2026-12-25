@@ -1,0 +1,43 @@
+# Static validation of the platform repository. Uses no secret and never reaches a cluster.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  validate:
+    name: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the secret scan reads the whole history
+          persist-credentials: false
+      - name: Install the pinned tools
+        run: |
+          tools/ci-install-tools.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Shell scripts (shellcheck)
+        run: tools/ci-checks.sh shellcheck
+      - name: Shell scripts (bash -n)
+        if: ${{ !cancelled() }}
+        run: tools/ci-checks.sh bash-syntax
+      - name: Python syntax
+        if: ${{ !cancelled() }}
+        run: tools/ci-checks.sh python-syntax
+      - name: Kubernetes manifests (kubeconform)
+        if: ${{ !cancelled() }}
+        run: tools/ci-checks.sh manifests
+      - name: Secret search (gitleaks)
+        if: ${{ !cancelled() }}
+        run: tools/ci-checks.sh secrets

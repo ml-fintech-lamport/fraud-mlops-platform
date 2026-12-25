@@ -2,7 +2,7 @@
 # preflight-data.sh - read-only checks before deploying the data layer.
 # Prints names and non-secret facts only. Usage: k8s/scripts/preflight-data.sh [backend-dir]
 set -uo pipefail
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../.." || exit 1
 BACKEND_DIR="${1:-${BACKEND_DIR:-modules/backend}}"
 ENV_FILE="$BACKEND_DIR/.env"
 FAILED=0
@@ -38,9 +38,9 @@ ls "$BACKEND_DIR"/infra/postgres/*.sql >/dev/null 2>&1 && ok "postgres init SQL"
 
 echo "== image users (assumptions of the manifests)"
 for spec in "postgres:17-alpine postgres" "rabbitmq:4-management-alpine rabbitmq"; do
-  set -- $spec
-  u="$(docker run --rm --entrypoint id "$1" -u "$2" 2>/dev/null)"; g="$(docker run --rm --entrypoint id "$1" -g "$2" 2>/dev/null)"
-  [[ "$u" =~ ^[0-9]+$ && "$g" =~ ^[0-9]+$ ]] && ok "$1 runs as $2 uid=$u gid=$g" || bad "cannot read the user of $1"
+  read -r image user <<<"$spec"
+  u="$(docker run --rm --entrypoint id "$image" -u "$user" 2>/dev/null)"; g="$(docker run --rm --entrypoint id "$image" -g "$user" 2>/dev/null)"
+  [[ "$u" =~ ^[0-9]+$ && "$g" =~ ^[0-9]+$ ]] && ok "$image runs as $user uid=$u gid=$g" || bad "cannot read the user of $image"
 done
 
 echo "== what the compose does (facts used by the manifests; values are never printed)"
