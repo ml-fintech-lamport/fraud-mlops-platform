@@ -29,6 +29,13 @@ for svc in "${SERVICES[@]}"; do
   want_uid=10001; [ "$svc" = "frontend" ] && want_uid=101
   [ "$uid" = "$want_uid" ] && ok "pod runs as uid $want_uid" || bad "pod runs as uid '$uid' (expected $want_uid)"
 
+  if [ "${want:-1}" -ge 2 ]; then
+    nodes="$(kubectl -n "$NS" get pod -l "app=$svc" -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | sort -u | grep -c .)"
+    [ "$nodes" -ge 2 ] && ok "replicas run on $nodes nodes" || bad "all replicas are on one node"
+    min="$(kubectl -n "$NS" get pdb "$svc" -o jsonpath='{.spec.minAvailable}' 2>/dev/null)"
+    [ "$min" = "1" ] && ok "PodDisruptionBudget minAvailable 1" || bad "no PodDisruptionBudget with minAvailable 1"
+  fi
+
   port="${PORT[$svc]:-}"
   if [ -n "$port" ]; then
     lp=$((20000 + RANDOM % 20000))

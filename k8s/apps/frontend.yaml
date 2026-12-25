@@ -26,7 +26,7 @@ metadata:
     app: frontend
     part-of: fraud-platform
 spec:
-  replicas: 1
+  replicas: 2
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -53,6 +53,8 @@ spec:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
+          # spread the pods of one rollout among themselves, not against the old ones
+          matchLabelKeys: ["pod-template-hash"]
           labelSelector:
             matchLabels:
               app: frontend
@@ -60,6 +62,11 @@ spec:
         - name: frontend
           image: __FRONTEND_IMAGE__
           imagePullPolicy: IfNotPresent
+          # keep serving while the endpoint removal reaches every node, then shut down
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           ports:
             - name: http
               containerPort: 8088
@@ -99,3 +106,18 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 16Mi
+---
+# Applies to evictions (node drain), not to rollouts nor to a direct pod deletion.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: frontend
+  namespace: fraud
+  labels:
+    app: frontend
+    part-of: fraud-platform
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: frontend

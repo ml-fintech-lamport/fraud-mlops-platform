@@ -28,7 +28,7 @@ metadata:
     app: auth-service
     part-of: fraud-platform
 spec:
-  replicas: 1
+  replicas: 2
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -57,6 +57,8 @@ spec:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
+          # spread the pods of one rollout among themselves, not against the old ones
+          matchLabelKeys: ["pod-template-hash"]
           labelSelector:
             matchLabels:
               app: auth-service
@@ -64,6 +66,11 @@ spec:
         - name: auth-service
           image: fraud/auth-service:__BACKEND_TAG__
           imagePullPolicy: IfNotPresent
+          # keep serving while the endpoint removal reaches every node, then shut down
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           ports:
             - name: http
               containerPort: 8084
@@ -163,3 +170,18 @@ spec:
           secret:
             secretName: jwt-private-key
             defaultMode: 0440
+---
+# Applies to evictions (node drain), not to rollouts nor to a direct pod deletion.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: auth-service
+  namespace: fraud
+  labels:
+    app: auth-service
+    part-of: fraud-platform
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: auth-service

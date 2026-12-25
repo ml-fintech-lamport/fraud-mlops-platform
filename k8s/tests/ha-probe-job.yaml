@@ -1,0 +1,58 @@
+# Probe Job for ha-test.sh: the admin password reaches the pod through secretKeyRef.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ha-probe
+  namespace: fraud
+  labels:
+    app: ha-probe
+    part-of: fraud-platform
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 240
+  template:
+    metadata:
+      labels:
+        app: ha-probe
+        part-of: fraud-platform
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ha-probe
+          image: fraud/ml-service:__BACKEND_TAG__
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-I", "/ha/ha_probe.py", "__TARGET__", "90"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: BOOTSTRAP_ADMIN_PASSWORD
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          volumeMounts:
+            - name: script
+              mountPath: /ha
+              readOnly: true
+      volumes:
+        - name: script
+          configMap:
+            name: ha-probe
