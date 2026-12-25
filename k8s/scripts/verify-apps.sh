@@ -38,7 +38,9 @@ for svc in "${SERVICES[@]}"; do
     ready="$(curl -fs "http://127.0.0.1:$lp/actuator/health/readiness" || true)"
     prom="$(curl -fs "http://127.0.0.1:$lp/actuator/prometheus" 2>/dev/null || true)"
     grep -q '"status":"UP"' <<<"$live" && ok "liveness UP" || bad "liveness not UP"
-    grep -q '"status":"UP"' <<<"$ready" && ok "readiness UP (includes the database)" || bad "readiness not UP"
+    # the gateway has no database: its readiness is the application state only
+    scope=" (includes the database)"; [ "$svc" = "api-gateway" ] && scope=""
+    grep -q '"status":"UP"' <<<"$ready" && ok "readiness UP$scope" || bad "readiness not UP"
     grep -q '^jvm_memory' <<<"$prom" && ok "prometheus metrics exposed" || echo "INFO  /actuator/prometheus not readable without credentials (check later with Prometheus)"
     if [ "$svc" = "auth-service" ]; then
       # unknown account: proves endpoint + database, changes no failure counter and uses no secret
