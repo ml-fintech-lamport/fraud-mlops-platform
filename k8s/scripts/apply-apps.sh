@@ -73,6 +73,13 @@ for svc in "${SERVICES[@]}"; do
     kubectl -n "$NS" create configmap ml-demo-adapter --from-file="$fixture" --dry-run=client -o yaml | kubectl apply -f -
   fi
 
+  if grep -q 'name: simulator-data' "$APPS/$svc.yaml"; then
+    echo "== configmap simulator-data (synthetic fixtures from the backend submodule)"
+    data="$BACKEND/scripts/fixtures/team-demo"
+    [ -f "$data/sample_transactions.jsonl" ] || fail "$data/sample_transactions.jsonl not found"
+    kubectl -n "$NS" create configmap simulator-data --from-file="$data" --dry-run=client -o yaml | kubectl apply -f -
+  fi
+
   echo "== $svc"
   render "$APPS/$svc.yaml" | kubectl apply -f -
   if ! kubectl -n "$NS" rollout status "deployment/$svc" --timeout=300s; then
