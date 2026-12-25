@@ -30,7 +30,7 @@ metadata:
     app: risk-management-service
     part-of: fraud-platform
 spec:
-  replicas: 1
+  replicas: 2
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -57,6 +57,8 @@ spec:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
+          # spread the pods of one rollout among themselves, not against the old ones
+          matchLabelKeys: ["pod-template-hash"]
           labelSelector:
             matchLabels:
               app: risk-management-service
@@ -64,6 +66,11 @@ spec:
         - name: risk-management-service
           image: fraud/risk-management-service:__BACKEND_TAG__
           imagePullPolicy: IfNotPresent
+          # keep serving while the endpoint removal reaches every node, then shut down
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           ports:
             - name: http
               containerPort: 8082
@@ -157,3 +164,18 @@ spec:
         - name: jwt-public
           configMap:
             name: jwt-public-keys
+---
+# Applies to evictions (node drain), not to rollouts nor to a direct pod deletion.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: risk-management-service
+  namespace: fraud
+  labels:
+    app: risk-management-service
+    part-of: fraud-platform
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: risk-management-service
