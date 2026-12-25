@@ -1,0 +1,150 @@
+# transaction-service: receives a transaction, checks the customer, asks risk for a decision
+# and finalizes reviewed ones from RabbitMQ (RabbitMQ user svc-transaction, no publish right).
+# Migrates transaction_db itself at startup (Flyway, role transaction_app).
+# Secrets are mapped key by key: a pod only receives the passwords it needs.
+# Kept at 1 replica until the high-availability work.
+apiVersion: v1
+kind: Service
+metadata:
+  name: transaction-service
+  namespace: fraud
+  labels:
+    app: transaction-service
+    part-of: fraud-platform
+spec:
+  selector:
+    app: transaction-service
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: transaction-service
+  namespace: fraud
+  labels:
+    app: transaction-service
+    part-of: fraud-platform
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: transaction-service
+  template:
+    metadata:
+      labels:
+        app: transaction-service
+        part-of: fraud-platform
+    spec:
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: transaction-service
+      containers:
+        - name: transaction-service
+          image: fraud/transaction-service:__BACKEND_TAG__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8081
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: DB_URL
+              value: jdbc:postgresql://postgres:5432/transaction_db
+            - name: DB_USER
+              value: transaction_app
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: TRANSACTION_DB_PASSWORD
+            - name: JWT_PUBLIC_KEYS_DIR
+              value: /keys/public
+            - name: AUTH_TOKEN_URL
+              value: http://auth-service:8084/internal/auth/service-token
+            - name: CUSTOMER_URL
+              value: http://customer-service:8083/api/v1/customers
+            - name: RISK_ASSESS_URL
+              value: http://risk-management-service:8082/internal/risk/assess
+            - name: SERVICE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: BOOTSTRAP_SERVICE_TRANSACTION_PASSWORD
+            - name: AUTH_HTTP_TIMEOUT
+              value: 10s
+            - name: BACKEND_HTTP_TIMEOUT
+              value: 5s
+            - name: RISK_HTTP_TIMEOUT
+              value: 8s
+            - name: EVALUATION_LEASE
+              value: 30s
+            - name: REVIEW_CONSUMER_ENABLED
+              value: "true"
+            - name: RABBITMQ_HOST
+              value: rabbitmq
+            - name: RABBITMQ_USER
+              value: svc-transaction
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: TRANSACTION_RABBIT_PASSWORD
+            - name: JAVA_TOOL_OPTIONS
+              value: "-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: jwt-public
+              mountPath: /keys/public
+              readOnly: true
+      volumes:
+        - name: jwt-public
+          configMap:
+            name: jwt-public-keys

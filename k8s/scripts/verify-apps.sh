@@ -59,6 +59,10 @@ for svc in "${SERVICES[@]}"; do
         -d '{"alerts":[]}' "http://127.0.0.1:$lp/internal/alerts")"
       [ "$code" = "401" ] && ok "alert webhook without its token is refused (401)" || bad "alert webhook returned HTTP $code (expected 401)"
     fi
+    if [ "$svc" = "transaction-service" ]; then
+      code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$lp/api/v1/transactions")"
+      [ "$code" = "401" ] && ok "transaction list without a token is refused (401)" || bad "unauthenticated list returned HTTP $code (expected 401)"
+    fi
     if [ "$svc" = "risk-management-service" ]; then
       code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$lp/api/v1/decision-rules")"
       [ "$code" = "401" ] && ok "decision rules without a token are refused (401)" || bad "unauthenticated rules returned HTTP $code (expected 401)"
@@ -145,6 +149,18 @@ if [[ " ${SERVICES[*]} " == *" risk-management-service "* ]]; then
   [ "$n" = "0" ] && ok "risk outbox has no pending event" || bad "risk outbox pending: '$n'"
   n="$(psql_db risk_db "SELECT count(*) FROM decision_rules WHERE active;")"
   echo "INFO  active decision rules: $n (0 means assessments answer 503 RULES_UNAVAILABLE)"
+fi
+
+if [[ " ${SERVICES[*]} " == *" transaction-service "* ]]; then
+  echo "== transaction data and queue checks"
+  n="$(psql_db transaction_db "SELECT count(*) FROM flyway_schema_history WHERE success;")"
+  [ "$n" = "3" ] && ok "3 Flyway migrations applied" || bad "successful migrations: '$n' (expected 3)"
+  queues="$(kubectl -n "$NS" exec rabbitmq-0 -- rabbitmqctl -q list_queues -p fraud name messages consumers --no-table-headers 2>/dev/null || true)"
+  read -r msgs cons <<<"$(awk '$1=="transaction-review.q" {print $2, $3}' <<<"$queues")"
+  [ "${cons:-0}" -ge 1 ] && ok "transaction-review.q has $cons consumer(s)" || bad "no consumer on transaction-review.q"
+  [ "${msgs:-x}" = "0" ] && ok "transaction-review.q is empty" || bad "transaction-review.q holds '${msgs:-?}' message(s)"
+  dlq="$(awk '$1=="transaction-review.dlq" {print $2}' <<<"$queues")"
+  [ "$dlq" = "0" ] && ok "transaction-review.dlq is empty" || bad "transaction-review.dlq holds '${dlq:-?}' message(s)"
 fi
 
 if [[ " ${SERVICES[*]} " == *" ml-service "* ]]; then
