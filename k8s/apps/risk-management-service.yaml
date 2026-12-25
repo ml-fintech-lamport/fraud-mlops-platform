@@ -1,0 +1,159 @@
+# risk-management-service: scores a transaction with ml-service and applies the decision rules.
+# Migrates risk_db itself at startup (Flyway, role risk_app). The migrations seed no rule:
+# assessments answer 503 RULES_UNAVAILABLE until an ADMIN calls PUT /api/v1/decision-rules.
+# If ml-service fails (5xx, timeout, network), the decision is REVIEW / FALLBACK.
+# Publishes its events through its outbox relay (RabbitMQ user svc-risk).
+# Secrets are mapped key by key: a pod only receives the passwords it needs.
+# Kept at 1 replica until the high-availability work.
+apiVersion: v1
+kind: Service
+metadata:
+  name: risk-management-service
+  namespace: fraud
+  labels:
+    app: risk-management-service
+    part-of: fraud-platform
+spec:
+  selector:
+    app: risk-management-service
+  ports:
+    - name: http
+      port: 8082
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: risk-management-service
+  namespace: fraud
+  labels:
+    app: risk-management-service
+    part-of: fraud-platform
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: risk-management-service
+  template:
+    metadata:
+      labels:
+        app: risk-management-service
+        part-of: fraud-platform
+    spec:
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: risk-management-service
+      containers:
+        - name: risk-management-service
+          image: fraud/risk-management-service:__BACKEND_TAG__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8082
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: DB_URL
+              value: jdbc:postgresql://postgres:5432/risk_db
+            - name: DB_USER
+              value: risk_app
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: RISK_DB_PASSWORD
+            - name: JWT_PUBLIC_KEYS_DIR
+              value: /keys/public
+            - name: ML_PREDICT_URL
+              value: http://ml-service:8000/predict
+            - name: ML_CONNECT_TIMEOUT
+              value: 2s
+            - name: ML_REQUEST_TIMEOUT
+              value: 5s
+            - name: ML_CIRCUIT_WINDOW_SIZE
+              value: "10"
+            - name: ML_CIRCUIT_MINIMUM_CALLS
+              value: "5"
+            - name: ML_CIRCUIT_FAILURE_THRESHOLD
+              value: "50"
+            - name: ML_CIRCUIT_OPEN_WAIT
+              value: 30s
+            - name: ML_CIRCUIT_HALF_OPEN_CALLS
+              value: "2"
+            - name: RULES_MAX_PAGE_SIZE
+              value: "100"
+            - name: REVIEW_MAX_PAGE_SIZE
+              value: "100"
+            - name: REVIEW_ALLOWED_COMMENTS
+              value: CUSTOMER_CONFIRMED,FRAUD_CONFIRMED
+            - name: OUTBOX_ENABLED
+              value: "true"
+            - name: OUTBOX_ROUTING_KEYS
+              value: transaction.evaluated,transaction.blocked,transaction.review,review.completed,rules.changed
+            - name: OUTBOX_RETENTION_DAYS
+              value: "0"
+            - name: RABBITMQ_HOST
+              value: rabbitmq
+            - name: RABBITMQ_USER
+              value: svc-risk
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: RISK_RABBIT_PASSWORD
+            - name: JAVA_TOOL_OPTIONS
+              value: "-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: jwt-public
+              mountPath: /keys/public
+              readOnly: true
+      volumes:
+        - name: jwt-public
+          configMap:
+            name: jwt-public-keys

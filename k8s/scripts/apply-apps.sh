@@ -66,6 +66,13 @@ for svc in "${SERVICES[@]}"; do
     fi
   fi
 
+  if grep -q 'name: ml-demo-adapter' "$APPS/$svc.yaml"; then
+    echo "== configmap ml-demo-adapter (demo fixture from the backend submodule)"
+    fixture="$BACKEND/scripts/fixtures/team_demo_predictor.py"
+    [ -f "$fixture" ] || fail "$fixture not found"
+    kubectl -n "$NS" create configmap ml-demo-adapter --from-file="$fixture" --dry-run=client -o yaml | kubectl apply -f -
+  fi
+
   echo "== $svc"
   render "$APPS/$svc.yaml" | kubectl apply -f -
   if ! kubectl -n "$NS" rollout status "deployment/$svc" --timeout=300s; then

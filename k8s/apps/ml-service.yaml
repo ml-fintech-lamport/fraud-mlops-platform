@@ -1,0 +1,123 @@
+# ml-service: fraud scoring over HTTP (/predict).
+# Runs the team-demo adapter (deterministic fixture, not a model) until the real model is served.
+# The fixture comes from the ml-demo-adapter ConfigMap, created by apply-apps.sh from the
+# backend submodule, so no copy of it lives in this repository.
+# Without an adapter /ready answers 503 and the pod never receives traffic.
+# Holds no secret.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ml-service
+  namespace: fraud
+  labels:
+    app: ml-service
+    part-of: fraud-platform
+spec:
+  selector:
+    app: ml-service
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ml-service
+  namespace: fraud
+  labels:
+    app: ml-service
+    part-of: fraud-platform
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: ml-service
+  template:
+    metadata:
+      labels:
+        app: ml-service
+        part-of: fraud-platform
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: ml-service
+      containers:
+        - name: ml-service
+          image: fraud/ml-service:__BACKEND_TAG__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: MODEL_ADAPTER
+              value: team_demo_predictor:load
+            - name: MODEL_PATH
+              value: /models
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 3
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: demo-adapter
+              mountPath: /app/team_demo_predictor.py
+              subPath: team_demo_predictor.py
+              readOnly: true
+            - name: models
+              mountPath: /models
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: demo-adapter
+          configMap:
+            name: ml-demo-adapter
+        - name: models
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
