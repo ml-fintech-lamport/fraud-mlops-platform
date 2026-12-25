@@ -59,6 +59,12 @@ for svc in "${SERVICES[@]}"; do
         -d '{"alerts":[]}' "http://127.0.0.1:$lp/internal/alerts")"
       [ "$code" = "401" ] && ok "alert webhook without its token is refused (401)" || bad "alert webhook returned HTTP $code (expected 401)"
     fi
+    if [ "$svc" = "risk-management-service" ]; then
+      code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$lp/api/v1/decision-rules")"
+      [ "$code" = "401" ] && ok "decision rules without a token are refused (401)" || bad "unauthenticated rules returned HTTP $code (expected 401)"
+      code="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' "http://127.0.0.1:$lp/internal/risk/assess")"
+      [ "$code" = "401" ] && ok "assessment without a token is refused (401)" || bad "unauthenticated assessment returned HTTP $code (expected 401)"
+    fi
   fi
 done
 
@@ -129,6 +135,40 @@ if [[ " ${SERVICES[*]} " == *" notification-service "* ]]; then
     m="$(awk -v q="$q" '$1==q{print $2}' <<<"$queues")"
     [ "$m" = "0" ] && ok "$q is empty" || bad "$q holds '$m' message(s)"
   done
+fi
+
+if [[ " ${SERVICES[*]} " == *" risk-management-service "* ]]; then
+  echo "== risk data checks"
+  n="$(psql_db risk_db "SELECT count(*) FROM flyway_schema_history WHERE success;")"
+  [ "$n" = "4" ] && ok "4 Flyway migrations applied" || bad "successful migrations: '$n' (expected 4)"
+  n="$(psql_db risk_db "SELECT count(*) FROM outbox_events WHERE published_at IS NULL;")"
+  [ "$n" = "0" ] && ok "risk outbox has no pending event" || bad "risk outbox pending: '$n'"
+  n="$(psql_db risk_db "SELECT count(*) FROM decision_rules WHERE active;")"
+  echo "INFO  active decision rules: $n (0 means assessments answer 503 RULES_UNAVAILABLE)"
+fi
+
+if [[ " ${SERVICES[*]} " == *" ml-service "* ]]; then
+  echo "== ml-service HTTP checks"
+  lp=$((20000 + RANDOM % 20000))
+  kubectl -n "$NS" port-forward svc/ml-service "$lp:8000" >/dev/null 2>&1 &
+  PF_PIDS+=("$!")
+  base="http://127.0.0.1:$lp"
+  for _ in $(seq 1 20); do curl -fs "$base/health" >/dev/null 2>&1 && break; sleep 1; done
+  grep -q '"status":"UP"' <<<"$(curl -fs "$base/health" || true)" && ok "health UP" || bad "health not UP"
+  ready="$(curl -fs "$base/ready" || true)"
+  grep -q '"model_version":"synthetic-team-demo-v1"' <<<"$ready" && ok "ready with the team-demo adapter" || bad "not ready with the demo adapter: '$ready'"
+
+  # the three scenarios of the fixture; V1 selects the scenario, scoring writes nothing
+  for case in "-1.0 0 0.1 0.05" "1.0 1 0.95 0.05" "0.0 0 0.4 0.75"; do
+    read -r v1 pred prob unc <<<"$case"
+    body="$(python3 -c 'import json,sys; f={f"V{i}":0.0 for i in range(1,29)}; f["V1"]=float(sys.argv[1]); f["Amount"]=1.0; print(json.dumps({"transaction_id":"verify-probe","features":f}))' "$v1")"
+    out="$(curl -fs -H 'Content-Type: application/json' -d "$body" "$base/predict" || true)"
+    got="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["prediction"], d["probability"], d["uncertainty"])' "$out" 2>/dev/null || true)"
+    [ "$got" = "$pred $prob $unc" ] && ok "predict V1=$v1 -> $got" || bad "predict V1=$v1 returned '$got' (expected $pred $prob $unc)"
+  done
+  code="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"transaction_id":"verify-probe","features":{"V1":0.0}}' "$base/predict")"
+  [ "$code" = "422" ] && ok "incomplete features are refused (422)" || bad "incomplete features returned HTTP $code (expected 422)"
+  grep -q '^ml_predictions_total' <<<"$(curl -fs "$base/metrics" || true)" && ok "prometheus metrics exposed on /metrics" || bad "/metrics not readable"
 fi
 
 echo
