@@ -51,6 +51,14 @@ for svc in "${SERVICES[@]}"; do
       code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$lp/api/v1/customers")"
       [ "$code" = "401" ] && ok "customer list without a token is refused (401)" || bad "unauthenticated list returned HTTP $code (expected 401)"
     fi
+    if [ "$svc" = "notification-service" ]; then
+      code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$lp/api/v1/notifications")"
+      [ "$code" = "401" ] && ok "notification list without a token is refused (401)" || bad "unauthenticated list returned HTTP $code (expected 401)"
+      # no token and an empty alert list: nothing can be written even if the call were accepted
+      code="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+        -d '{"alerts":[]}' "http://127.0.0.1:$lp/internal/alerts")"
+      [ "$code" = "401" ] && ok "alert webhook without its token is refused (401)" || bad "alert webhook returned HTTP $code (expected 401)"
+    fi
   fi
 done
 
@@ -103,6 +111,21 @@ if [[ " ${SERVICES[*]} " == *" customer-service "* ]]; then
   c="$(awk '$1=="customer-profile.q"{print $3}' <<<"$queues")"
   [ "${c:-0}" -ge 1 ] && ok "customer-profile.q has $c consumer(s)" || bad "customer-profile.q has no consumer"
   for q in customer-profile.q customer-profile.q.dlq; do
+    m="$(awk -v q="$q" '$1==q{print $2}' <<<"$queues")"
+    [ "$m" = "0" ] && ok "$q is empty" || bad "$q holds '$m' message(s)"
+  done
+fi
+
+if [[ " ${SERVICES[*]} " == *" notification-service "* ]]; then
+  echo "== notification data and queue checks"
+  n="$(psql_db notification_db "SELECT count(*) FROM flyway_schema_history WHERE success;")"
+  [ "$n" = "1" ] && ok "1 Flyway migration applied" || bad "successful migrations: '$n' (expected 1)"
+
+  # a consumer on the queue proves the svc-notification login
+  queues="$(kubectl -n "$NS" exec rabbitmq-0 -- rabbitmqctl -q list_queues -p fraud name messages consumers 2>/dev/null)"
+  c="$(awk '$1=="notification.q"{print $3}' <<<"$queues")"
+  [ "${c:-0}" -ge 1 ] && ok "notification.q has $c consumer(s)" || bad "notification.q has no consumer"
+  for q in notification.q notification.q.dlq; do
     m="$(awk -v q="$q" '$1==q{print $2}' <<<"$queues")"
     [ "$m" = "0" ] && ok "$q is empty" || bad "$q holds '$m' message(s)"
   done

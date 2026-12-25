@@ -1,0 +1,149 @@
+# notification-service: dashboard notifications for blocked and review transactions.
+# Migrates notification_db itself at startup (Flyway, role notification_app).
+# Consumes notification.q (RabbitMQ user svc-notification) and accepts Alertmanager alerts
+# on POST /internal/alerts, protected by a bearer token. E-mail stays disabled.
+# Secrets are mapped key by key: a pod only receives the values it needs.
+# Kept at 1 replica until the backend team confirms that 2 are safe.
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification-service
+  namespace: fraud
+  labels:
+    app: notification-service
+    part-of: fraud-platform
+spec:
+  selector:
+    app: notification-service
+  ports:
+    - name: http
+      port: 8086
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification-service
+  namespace: fraud
+  labels:
+    app: notification-service
+    part-of: fraud-platform
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: notification-service
+  template:
+    metadata:
+      labels:
+        app: notification-service
+        part-of: fraud-platform
+    spec:
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: notification-service
+      containers:
+        - name: notification-service
+          image: fraud/notification-service:__BACKEND_TAG__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8086
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: DB_URL
+              value: jdbc:postgresql://postgres:5432/notification_db
+            - name: DB_USER
+              value: notification_app
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: NOTIFICATION_DB_PASSWORD
+            - name: JWT_PUBLIC_KEYS_DIR
+              value: /keys/public
+            - name: RABBITMQ_HOST
+              value: rabbitmq
+            - name: RABBITMQ_USER
+              value: svc-notification
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: NOTIFICATION_RABBIT_PASSWORD
+            - name: ALERT_WEBHOOK_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: backend-env
+                  key: ALERT_WEBHOOK_TOKEN
+            - name: NOTIFICATIONS_EMAIL_ENABLED
+              value: "false"
+            - name: MAIL_HOST
+              value: localhost
+            - name: MAIL_PORT
+              value: "1025"
+            - name: MAIL_FROM
+              value: antifraud@localhost
+            - name: MAIL_TO
+              value: analysts@localhost
+            - name: SEND_MAX_ATTEMPTS
+              value: "3"
+            - name: RETENTION_DAYS
+              value: "30"
+            - name: JAVA_TOOL_OPTIONS
+              value: "-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: jwt-public
+              mountPath: /keys/public
+              readOnly: true
+      volumes:
+        - name: jwt-public
+          configMap:
+            name: jwt-public-keys
