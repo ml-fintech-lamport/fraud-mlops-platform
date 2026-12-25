@@ -1,0 +1,136 @@
+# api-gateway: single HTTP entry point. Verifies the JWT, applies the rate limits and routes to
+# the services. Port 8080 serves the API, port 9090 the actuator (probes and metrics).
+# Holds no secret: only the public JWT keys.
+# The image ENTRYPOINT sets -XX:MaxRAMPercentage=75, which wins over JAVA_TOOL_OPTIONS:
+# the memory limit is sized for that.
+# TRUSTED_PROXIES stays 0 while no ingress sits in front; with Traefik it must become 1,
+# otherwise every client shares the proxy's rate-limit bucket.
+# Rate-limit counters live in memory, per pod.
+# The simulator route answers an error until simulator-control is deployed.
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+  namespace: fraud
+  labels:
+    app: api-gateway
+    part-of: fraud-platform
+spec:
+  selector:
+    app: api-gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+    - name: management
+      port: 9090
+      targetPort: management
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+  namespace: fraud
+  labels:
+    app: api-gateway
+    part-of: fraud-platform
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: api-gateway
+  template:
+    metadata:
+      labels:
+        app: api-gateway
+        part-of: fraud-platform
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: api-gateway
+      containers:
+        - name: api-gateway
+          image: fraud/api-gateway:__BACKEND_TAG__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: management
+              containerPort: 9090
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: JWT_PUBLIC_KEYS_DIR
+              value: /keys/public
+            - name: AUTH_URL
+              value: http://auth-service:8084
+            - name: CUSTOMER_URL
+              value: http://customer-service:8083
+            - name: TRANSACTION_URL
+              value: http://transaction-service:8081
+            - name: RISK_URL
+              value: http://risk-management-service:8082
+            - name: AUDIT_URL
+              value: http://audit-service:8085
+            - name: NOTIFICATION_URL
+              value: http://notification-service:8086
+            - name: SIMULATOR_URL
+              value: http://simulator-control:8087
+            # Below the 15s read timeout of the console proxy.
+            - name: SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_HTTPCLIENT_RESPONSETIMEOUT
+              value: 14s
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: management
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: management
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: management
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: jwt-public
+              mountPath: /keys/public
+              readOnly: true
+      volumes:
+        - name: jwt-public
+          configMap:
+            name: jwt-public-keys

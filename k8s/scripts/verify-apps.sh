@@ -59,6 +59,23 @@ for svc in "${SERVICES[@]}"; do
         -d '{"alerts":[]}' "http://127.0.0.1:$lp/internal/alerts")"
       [ "$code" = "401" ] && ok "alert webhook without its token is refused (401)" || bad "alert webhook returned HTTP $code (expected 401)"
     fi
+    if [ "$svc" = "api-gateway" ]; then
+      ap=$((20000 + RANDOM % 20000))
+      kubectl -n "$NS" port-forward "svc/$svc" "$ap:8080" >/dev/null 2>&1 &
+      PF_PIDS+=("$!")
+      api="http://127.0.0.1:$ap"
+      for _ in $(seq 1 20); do curl -s -o /dev/null "$api/" && break; sleep 1; done
+      for path in customers transactions decision-rules audit notifications; do
+        code="$(curl -s -o /dev/null -w '%{http_code}' "$api/api/v1/$path")"
+        [ "$code" = "401" ] && ok "/api/v1/$path without a token is refused (401)" || bad "/api/v1/$path returned HTTP $code (expected 401)"
+      done
+      # login is open at the gateway: this 401 comes from auth-service, which proves the route
+      code="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+        -d '{"email":"verify-probe@example.invalid","password":"not-a-real-password"}' "$api/api/v1/auth/login")"
+      [ "$code" = "401" ] && ok "login is routed to auth-service (unknown account: 401)" || bad "routed login returned HTTP $code (expected 401)"
+      code="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"alerts":[]}' "$api/internal/alerts")"
+      [ "$code" = "404" ] && ok "alert webhook is hidden at the gateway (404)" || bad "/internal/alerts returned HTTP $code (expected 404)"
+    fi
     if [ "$svc" = "transaction-service" ]; then
       code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$lp/api/v1/transactions")"
       [ "$code" = "401" ] && ok "transaction list without a token is refused (401)" || bad "unauthenticated list returned HTTP $code (expected 401)"
