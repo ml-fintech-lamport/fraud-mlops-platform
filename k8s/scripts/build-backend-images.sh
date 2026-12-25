@@ -194,7 +194,14 @@ if ! docker image inspect "$FRONTEND_IMAGE" >/dev/null 2>&1; then
   docker pull "$FRONTEND_IMAGE" >"$frontend_log" 2>&1 \
     || fail "cannot pull $FRONTEND_IMAGE (backend images are in place; log: $frontend_log)"
 fi
-k3d image import "$FRONTEND_IMAGE" -c "$K3D_CLUSTER" >"$frontend_log" 2>&1 \
+# The pulled image keeps its multi-platform index, but only the local platform has content:
+# importing by name fails on the missing manifest. Export that one platform and import the file.
+platform="$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')"
+archive_dir="$(mktemp -d)"
+trap 'rm -rf "$archive_dir"' EXIT
+docker save --platform "$platform" -o "$archive_dir/frontend.tar" "$FRONTEND_IMAGE" >"$frontend_log" 2>&1 \
+  || fail "cannot export $FRONTEND_IMAGE for $platform (log: $frontend_log)"
+k3d image import "$archive_dir/frontend.tar" -c "$K3D_CLUSTER" >>"$frontend_log" 2>&1 \
   || echo "WARN  k3d image import returned an error, see $frontend_log"
 check_nodes "$FRONTEND_IMAGE" \
   || fail "frontend image missing on at least one node (backend images are in place; log: $frontend_log)"

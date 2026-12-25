@@ -13,12 +13,13 @@ BACKEND="$ROOT/modules/backend"
 NS=fraud
 K3D_CLUSTER="${K3D_CLUSTER:-fraud}"
 TAG="$(git -C "$BACKEND" rev-parse --short HEAD)"
+FRONTEND_IMAGE="${FRONTEND_IMAGE:-ghcr.io/ml-fintech-lamport/fraud-frontend:0.1.0}"
 
 SERVICES=("$@")
 [ "${#SERVICES[@]}" -eq 0 ] && SERVICES=(audit-service)
 
 fail() { echo "FAIL  $*"; exit 1; }
-render() { sed "s/__BACKEND_TAG__/$TAG/g" "$1"; }
+render() { sed -e "s/__BACKEND_TAG__/$TAG/g" -e "s|__FRONTEND_IMAGE__|$FRONTEND_IMAGE|g" "$1"; }
 
 echo "== preconditions"
 kubectl get namespace "$NS" >/dev/null 2>&1 || fail "namespace $NS not found (run: make k8s-data-up)"
@@ -38,11 +39,13 @@ for svc in "${SERVICES[@]}"; do
       | python3 -c 'import json,sys; sys.exit(0 if "k1-private.pem" in json.load(sys.stdin).get("data",{}) else 1)' \
       || fail "secret jwt-private-key has no key k1-private.pem (run: make k8s-secrets)"
   fi
-  docker image inspect "fraud/$svc:$TAG" >/dev/null 2>&1 \
-    || fail "image fraud/$svc:$TAG not built (run: ./k8s/scripts/build-backend-images.sh)"
+  image="fraud/$svc:$TAG"
+  [ "$svc" = "frontend" ] && image="$FRONTEND_IMAGE"
+  docker image inspect "$image" >/dev/null 2>&1 \
+    || fail "image $image not present locally (run: ./k8s/scripts/build-backend-images.sh)"
   node_images="$(docker exec "k3d-$K3D_CLUSTER-agent-0" crictl images 2>/dev/null || true)"
-  if ! grep -q "fraud/$svc" <<<"$node_images"; then
-    echo "WARN  fraud/$svc:$TAG not seen in the cluster nodes: if the pod stays in ImagePullBackOff, run ./k8s/scripts/build-backend-images.sh --import"
+  if ! grep -q "${image%:*}" <<<"$node_images"; then
+    echo "WARN  $image not seen in the cluster nodes: if the pod stays in ImagePullBackOff, run ./k8s/scripts/build-backend-images.sh --import"
   fi
 done
 
@@ -78,6 +81,13 @@ for svc in "${SERVICES[@]}"; do
     data="$BACKEND/scripts/fixtures/team-demo"
     [ -f "$data/sample_transactions.jsonl" ] || fail "$data/sample_transactions.jsonl not found"
     kubectl -n "$NS" create configmap simulator-data --from-file="$data" --dry-run=client -o yaml | kubectl apply -f -
+  fi
+
+  if grep -q 'name: console-config' "$APPS/$svc.yaml"; then
+    echo "== configmap console-config (public console settings from the backend submodule)"
+    config="$BACKEND/scripts/fixtures/team-demo/console-config.json"
+    [ -f "$config" ] || fail "$config not found"
+    kubectl -n "$NS" create configmap console-config --from-file=config.json="$config" --dry-run=client -o yaml | kubectl apply -f -
   fi
 
   echo "== $svc"
