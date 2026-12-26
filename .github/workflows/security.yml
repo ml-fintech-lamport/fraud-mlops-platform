@@ -20,9 +20,30 @@ jobs:
           tools/ci-install-tools.sh "$RUNNER_TEMP/bin"
           "$RUNNER_TEMP/bin/trivy" config --severity CRITICAL --exit-code 1 .
 
+  sonar-config:
+    # A job condition cannot read secrets: this job only says whether SonarCloud can run.
+    # Forks get no secret, so their pull requests are skipped too.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+        run: |
+          if [ -n "$SONAR_TOKEN" ] && [ -n "$SONAR_ORGANIZATION" ] && [ -n "$SONAR_PROJECT_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "SonarCloud skipped: SONAR_TOKEN, SONAR_ORGANIZATION or SONAR_PROJECT_KEY is missing"
+          fi
+
   sonar:
-    # Skipped on pull requests from forks (GitHub gives them no secret) and until the project exists.
-    if: ${{ vars.SONAR_PROJECT_KEY != '' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    needs: sonar-config
+    if: needs.sonar-config.outputs.ready == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
