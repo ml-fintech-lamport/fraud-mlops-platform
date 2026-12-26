@@ -24,6 +24,14 @@ count_rows() {
   done
 }
 
+# a new pod is refused until the NetworkPolicies know its address: wait for the server
+tries=0
+until pg_isready -q -t 2; do
+  tries=$((tries + 1))
+  [ "$tries" -lt 30 ] || { echo "FAIL  PostgreSQL not reachable"; exit 1; }
+  sleep 2
+done
+
 pg_dumpall --globals-only --no-role-passwords -f "$work/globals.sql"
 count_rows >"$work/rows.before"
 for db in $DATABASES; do

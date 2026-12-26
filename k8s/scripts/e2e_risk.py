@@ -1,7 +1,9 @@
 """In-cluster end-to-end probe of the risk flow. Prints no password and no token."""
 import json
 import os
+import socket
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -33,7 +35,26 @@ def call(method, url, body=None, token=None, expected=(200,)):
     return status, json.loads(raw) if status < 300 and raw else None
 
 
+def wait_for(host, port, seconds=60):
+    """A new pod is refused until the NetworkPolicies know its address: wait for the TCP port.
+
+    Nothing is sent, so no HTTP request (and no login attempt) is ever repeated.
+    """
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            socket.create_connection((host, port), timeout=2).close()
+            return
+        except OSError:
+            if time.monotonic() >= deadline:
+                sys.exit("FAIL  %s:%d not reachable after %ds" % (host, port, seconds))
+            time.sleep(0.5)
+
+
 def main():
+    for url in (AUTH, CUSTOMER, RISK):
+        host, port = url.split("//")[1].split(":")
+        wait_for(host, int(port))
     _, admin = call("POST", AUTH + "/api/v1/auth/login",
                     {"email": "admin@bank.internal", "password": os.environ["ADMIN_PASSWORD"]})
     _, service = call("POST", AUTH + "/internal/auth/service-token",

@@ -1,6 +1,7 @@
 """In-cluster availability probe used while a pod is deleted. Reads only. Prints no password and no token."""
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -60,9 +61,28 @@ def longest_outage(samples):
     return worst
 
 
+def wait_for(host, port, seconds=60):
+    """A new pod is refused until the NetworkPolicies know its address: wait for the TCP port.
+
+    Nothing is sent, so no HTTP request (and no login attempt) is ever repeated.
+    """
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            socket.create_connection((host, port), timeout=2).close()
+            return
+        except OSError:
+            if time.monotonic() >= deadline:
+                sys.exit("FAIL  %s:%d not reachable after %ds" % (host, port, seconds))
+            time.sleep(0.5)
+
+
 def main():
     target, seconds = sys.argv[1], int(sys.argv[2])
     port, path, route = TARGETS[target]
+    wait_for(target, port)
+    if route:
+        wait_for("api-gateway", 8080)
     token = None
     if route:
         body = json.dumps({"email": "admin@bank.internal", "password": os.environ["ADMIN_PASSWORD"]}).encode()
