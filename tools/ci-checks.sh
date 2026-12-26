@@ -42,8 +42,25 @@ check_manifests() (
     sed -E 's/__(PG|RMQ)_(UID|GID)__/999/g' "$file" >"$rendered/$file"
   done < <(list 'k8s/*.yaml' ':!k8s/cluster/k3d-fraud.yaml')
   cd "$rendered"
-  kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" k8s
+  run_kubeconform
 )
+
+# The schemas are downloaded from GitHub. A failed download is tried again, the cache keeping those
+# already fetched; any other failure is final. Nothing is skipped: a schema still missing fails.
+run_kubeconform() {
+  local cache="${KUBECONFORM_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/kubeconform}" output attempt
+  mkdir -p "$cache"
+  for attempt in 1 2 3 4; do
+    if output="$(kubeconform -strict -summary -cache "$cache" -kubernetes-version "$KUBERNETES_VERSION" k8s 2>&1)"; then
+      echo "$output"
+      return 0
+    fi
+    echo "$output"
+    grep -q 'failed downloading schema' <<<"$output" || return 1
+    [ "$attempt" -eq 4 ] || { echo "schema download failed (attempt $attempt of 4)"; sleep $((attempt * ${KUBECONFORM_RETRY_DELAY:-15})); }
+  done
+  return 1
+}
 
 # whole history; values are redacted because the log of a public repository is public
 check_secrets() { gitleaks git --no-banner --redact=100 --verbose .; }

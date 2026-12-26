@@ -23,6 +23,11 @@ jobs:
         with:
           fetch-depth: 0 # the secret scan reads the whole history
           persist-credentials: false
+      - name: Keep the Kubernetes schemas between runs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/kubeconform
+          key: kubeconform-${{ hashFiles('tools/ci-checks.sh') }}
       - name: Install the pinned tools
         run: |
           tools/ci-install-tools.sh "$RUNNER_TEMP/bin"
