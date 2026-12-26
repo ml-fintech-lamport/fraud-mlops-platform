@@ -1,7 +1,9 @@
 """In-cluster end-to-end probe: gateway -> transaction -> risk -> events. Prints no password and no token."""
 import json
 import os
+import socket
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -42,7 +44,24 @@ def login(email, variable):
     return session["accessToken"]
 
 
+def wait_for(host, port, seconds=60):
+    """A new pod is refused until the NetworkPolicies know its address: wait for the TCP port.
+
+    Nothing is sent, so no HTTP request (and no login attempt) is ever repeated.
+    """
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            socket.create_connection((host, port), timeout=2).close()
+            return
+        except OSError:
+            if time.monotonic() >= deadline:
+                sys.exit("FAIL  %s:%d not reachable after %ds" % (host, port, seconds))
+            time.sleep(0.5)
+
+
 def main():
+    wait_for("api-gateway", 8080)
     admin = login("admin@bank.internal", "ADMIN_PASSWORD")
     system = login("system@bank.internal", "SYSTEM_PASSWORD")
     print("OK    admin and system tokens obtained through the gateway")

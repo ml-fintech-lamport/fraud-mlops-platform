@@ -113,6 +113,17 @@ k8s-apps-up:
 k8s-apps-verify:
 > ./k8s/scripts/verify-apps.sh $(APPS)
 
+.PHONY: k8s-netpol-up k8s-netpol-test k8s-netpol-down
+
+k8s-netpol-up: ## Apply the NetworkPolicies of the fraud namespace
+> kubectl apply -f k8s/network/networkpolicies.yaml
+
+k8s-netpol-test:
+> ./k8s/scripts/netpol-test.sh
+
+k8s-netpol-down: ## Roll back: remove every policy of the file
+> kubectl delete -f k8s/network/networkpolicies.yaml --ignore-not-found
+
 .PHONY: k8s-backup-up k8s-backup-test
 
 k8s-backup-up: ## Nightly PostgreSQL and MLflow artifact backup

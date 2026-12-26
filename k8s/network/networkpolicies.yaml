@@ -1,0 +1,834 @@
+# Default deny in the fraud namespace, then one ingress policy per target and the matching egress.
+# Not covered by policies: kubectl exec and port-forward (they go through the kubelet).
+# Prometheus will need its own ingress rule (management ports) when the observability lot lands.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: fraud
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: fraud
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-gateway-ingress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: api-gateway
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: frontend
+        - podSelector:
+            matchLabels:
+              app: simulator-control
+        - podSelector:
+            matchLabels:
+              app: e2e-gateway
+        - podSelector:
+            matchLabels:
+              app: e2e-transaction
+        - podSelector:
+            matchLabels:
+              app: ha-probe
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - {protocol: TCP, port: 8080}
+    # management port: only the HA probe reads readiness there (kubelet probes are not filtered)
+    - from:
+        - podSelector:
+            matchLabels:
+              app: ha-probe
+      ports:
+        - {protocol: TCP, port: 9090}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: frontend-ingress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: frontend
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: ha-probe
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - {protocol: TCP, port: 8088}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: auth-service-ingress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: auth-service
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: api-gateway
+        - podSelector:
+            matchLabels:
+              app: transaction-service
+        - podSelector:
+            matchLabels:
+              app: e2e-risk
+        - podSelector:
+            matchLabels:
+              app: ha-probe
+      ports:
+        - {protocol: TCP, port: 8084}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: customer-service-ingress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: customer-service
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: api-gateway
+        - podSelector:
+            matchLabels:
+              app: transaction-service
+        - podSelector:
+            matchLabels:
+              app: e2e-risk
+        - podSelector:
+            matchLabels:
+              app: ha-probe
+      ports:
+        - {protocol: TCP, port: 8083}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: transaction-service-ingress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: transaction-service
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: api-gateway
+        - podSelector:
+            matchLabels:
+              app: ha-probe
+      ports:
+        - {protocol: TCP, port: 8081}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: risk-management-service-ingress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: risk-management-service
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: api-gateway
+        - podSelector:
+            matchLabels:
+              app: transaction-service
+        - podSelector:
+            matchLabels:
+              app: e2e-risk
+        - podSelector:
+            matchLabels:
+              app: ha-probe
+      ports:
+        - {protocol: TCP, port: 8082}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: audit-service-ingress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: audit-service
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: api-gateway
+        - podSelector:
+            matchLabels:
+              app: ha-probe
+      ports:
+        - {protocol: TCP, port: 8085}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: notification-service-ingress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: notification-service
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: api-gateway
+        - podSelector:
+            matchLabels:
+              app: ha-probe
+      ports:
+        - {protocol: TCP, port: 8086}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: simulator-control-ingress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: simulator-control
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: api-gateway
+        - podSelector:
+            matchLabels:
+              app: ha-probe
+      ports:
+        - {protocol: TCP, port: 8087}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ml-service-ingress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: ml-service
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: risk-management-service
+        - podSelector:
+            matchLabels:
+              app: ha-probe
+      ports:
+        - {protocol: TCP, port: 8000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mlflow-ingress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: mlflow
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: mlflow
+      ports:
+        - {protocol: TCP, port: 5000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-ingress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: auth-service
+        - podSelector:
+            matchLabels:
+              app: customer-service
+        - podSelector:
+            matchLabels:
+              app: transaction-service
+        - podSelector:
+            matchLabels:
+              app: risk-management-service
+        - podSelector:
+            matchLabels:
+              app: audit-service
+        - podSelector:
+            matchLabels:
+              app: notification-service
+        - podSelector:
+            matchLabels:
+              app: audit-migrate
+        - podSelector:
+            matchLabels:
+              app: mlflow
+        - podSelector:
+            matchLabels:
+              app: pg-backup
+      ports:
+        - {protocol: TCP, port: 5432}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rabbitmq-ingress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: rabbitmq
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: auth-service
+        - podSelector:
+            matchLabels:
+              app: customer-service
+        - podSelector:
+            matchLabels:
+              app: transaction-service
+        - podSelector:
+            matchLabels:
+              app: risk-management-service
+        - podSelector:
+            matchLabels:
+              app: audit-service
+        - podSelector:
+            matchLabels:
+              app: notification-service
+      ports:
+        - {protocol: TCP, port: 5672}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: frontend-egress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: frontend
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: api-gateway
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: simulator-control-egress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: simulator-control
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: api-gateway
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: e2e-gateway-egress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: e2e-gateway
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: api-gateway
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: e2e-transaction-egress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: e2e-transaction
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: api-gateway
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ha-probe-egress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: ha-probe
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: api-gateway
+      ports:
+        - {protocol: TCP, port: 8080}
+        - {protocol: TCP, port: 9090}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: frontend
+      ports:
+        - {protocol: TCP, port: 8088}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: auth-service
+      ports:
+        - {protocol: TCP, port: 8084}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: customer-service
+      ports:
+        - {protocol: TCP, port: 8083}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: transaction-service
+      ports:
+        - {protocol: TCP, port: 8081}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: risk-management-service
+      ports:
+        - {protocol: TCP, port: 8082}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: audit-service
+      ports:
+        - {protocol: TCP, port: 8085}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: notification-service
+      ports:
+        - {protocol: TCP, port: 8086}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: simulator-control
+      ports:
+        - {protocol: TCP, port: 8087}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: ml-service
+      ports:
+        - {protocol: TCP, port: 8000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-gateway-egress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: api-gateway
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: auth-service
+      ports:
+        - {protocol: TCP, port: 8084}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: customer-service
+      ports:
+        - {protocol: TCP, port: 8083}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: transaction-service
+      ports:
+        - {protocol: TCP, port: 8081}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: risk-management-service
+      ports:
+        - {protocol: TCP, port: 8082}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: audit-service
+      ports:
+        - {protocol: TCP, port: 8085}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: notification-service
+      ports:
+        - {protocol: TCP, port: 8086}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: simulator-control
+      ports:
+        - {protocol: TCP, port: 8087}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: transaction-service-egress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: transaction-service
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: auth-service
+      ports:
+        - {protocol: TCP, port: 8084}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: customer-service
+      ports:
+        - {protocol: TCP, port: 8083}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: risk-management-service
+      ports:
+        - {protocol: TCP, port: 8082}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: rabbitmq
+      ports:
+        - {protocol: TCP, port: 5672}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: e2e-risk-egress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: e2e-risk
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: auth-service
+      ports:
+        - {protocol: TCP, port: 8084}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: customer-service
+      ports:
+        - {protocol: TCP, port: 8083}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: risk-management-service
+      ports:
+        - {protocol: TCP, port: 8082}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: risk-management-service-egress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: risk-management-service
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: ml-service
+      ports:
+        - {protocol: TCP, port: 8000}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: rabbitmq
+      ports:
+        - {protocol: TCP, port: 5672}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mlflow-egress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: mlflow
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: mlflow
+      ports:
+        - {protocol: TCP, port: 5000}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - {protocol: TCP, port: 5432}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: auth-service-egress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: auth-service
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: rabbitmq
+      ports:
+        - {protocol: TCP, port: 5672}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: customer-service-egress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: customer-service
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: rabbitmq
+      ports:
+        - {protocol: TCP, port: 5672}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: audit-service-egress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: audit-service
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: rabbitmq
+      ports:
+        - {protocol: TCP, port: 5672}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: notification-service-egress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: notification-service
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: rabbitmq
+      ports:
+        - {protocol: TCP, port: 5672}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: audit-migrate-egress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: audit-migrate
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - {protocol: TCP, port: 5432}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pg-backup-egress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: pg-backup
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - {protocol: TCP, port: 5432}

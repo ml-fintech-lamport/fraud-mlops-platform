@@ -1,6 +1,7 @@
 """In-cluster probe of authentication and roles through the gateway. Prints no password and no token."""
 import json
 import os
+import socket
 import sys
 import time
 import urllib.error
@@ -36,7 +37,24 @@ def expect(label, got, wanted):
     print("OK    %s (%s)" % (label, got))
 
 
+def wait_for(host, port, seconds=60):
+    """A new pod is refused until the NetworkPolicies know its address: wait for the TCP port.
+
+    Nothing is sent, so no HTTP request (and no login attempt) is ever repeated.
+    """
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            socket.create_connection((host, port), timeout=2).close()
+            return
+        except OSError:
+            if time.monotonic() >= deadline:
+                sys.exit("FAIL  %s:%d not reachable after %ds" % (host, port, seconds))
+            time.sleep(0.5)
+
+
 def main():
+    wait_for("api-gateway", 8080)
     # A single request, never retried: a wrong password counts towards the account lock.
     status, session = call("POST", "/api/v1/auth/login",
                            {"email": EMAIL, "password": os.environ["ANALYST_PASSWORD"]}, attempts=1)
