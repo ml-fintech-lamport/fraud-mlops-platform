@@ -1,0 +1,78 @@
+# Builds the backend images of the pinned submodule, scans them and, on main only, pushes them to ghcr.io
+# tagged with the submodule commit. Nothing is pushed unless the repository variable PUBLISH_IMAGES is "true".
+name: Images
+
+on:
+  pull_request:
+    paths:
+      - modules/backend
+      - k8s/scripts/build-backend-images.sh
+      - tools/ci-install-tools.sh
+      - .github/workflows/images.yml
+  push:
+    branches: [main]
+    paths:
+      - modules/backend
+      - k8s/scripts/build-backend-images.sh
+      - tools/ci-install-tools.sh
+      - .github/workflows/images.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.PUBLISH_IMAGES == 'true' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Fetch the backend submodule
+        run: git submodule update --init modules/backend
+      - name: Build (same script as on the workstation)
+        run: LOG_DIR="$RUNNER_TEMP/logs" k8s/scripts/build-backend-images.sh
+      - name: Scan the images for critical vulnerabilities
+        run: |
+          set -euo pipefail
+          tools/ci-install-tools.sh "$RUNNER_TEMP/bin"
+          tag="$(git -C modules/backend rev-parse --short HEAD)"
+          docker images --format '{{.Repository}}:{{.Tag}}' 'fraud/*' | grep ":$tag\$" | sort > "$RUNNER_TEMP/images.txt"
+          # an empty or partial list must not pass for a clean scan
+          [[ "$(wc -l < "$RUNNER_TEMP/images.txt")" -eq 9 ]] || { echo "expected 9 images"; cat "$RUNNER_TEMP/images.txt"; exit 1; }
+          failed=0
+          while read -r image; do
+            echo "== $image"
+            "$RUNNER_TEMP/bin/trivy" image --scanners vuln --severity CRITICAL --exit-code 1 --timeout 20m "$image" || failed=1
+          done < "$RUNNER_TEMP/images.txt"
+          exit "$failed"
+      - name: Publication is off
+        if: env.PUBLISH != 'true'
+        run: echo "Images built and scanned, nothing pushed (pull request, other branch, or PUBLISH_IMAGES is not true)."
+      - name: Push to ghcr.io (only after every scan passed)
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          while read -r image; do
+            target="ghcr.io/$GITHUB_REPOSITORY_OWNER/$image"
+            # a published tag names one backend commit: never overwrite it
+            if docker manifest inspect "$target" > /dev/null 2>&1; then
+              echo "SKIP  $target already published"
+              continue
+            fi
+            docker tag "$image" "$target"
+            docker push "$target"
+          done < "$RUNNER_TEMP/images.txt"
