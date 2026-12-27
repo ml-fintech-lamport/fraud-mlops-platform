@@ -1,0 +1,33 @@
+# Post-deployment k6 check; image grafana/k6 2.4.0 pinned by digest.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: k6-quick
+  namespace: fraud
+  labels: {app: integration-test, part-of: fraud-platform}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 240
+  template:
+    metadata:
+      labels: {app: integration-test, part-of: fraud-platform}
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 12345, runAsGroup: 12345, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: k6-quick
+          image: grafana/k6@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
+          imagePullPolicy: IfNotPresent
+          command: ["k6", "run", "--quiet", "/test/k6-quick.js"]
+          env:
+            - name: ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: backend-env, key: BOOTSTRAP_ADMIN_PASSWORD}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 500m, memory: 256Mi}}
+          volumeMounts:
+            - {name: script, mountPath: /test, readOnly: true}
+      volumes:
+        - name: script
+          configMap: {name: integration-tests}

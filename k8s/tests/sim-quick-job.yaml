@@ -1,0 +1,33 @@
+# Post-deployment simulator run (label integration-test is allowed to reach the gateway).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sim-quick
+  namespace: fraud
+  labels: {app: integration-test, part-of: fraud-platform}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 240
+  template:
+    metadata:
+      labels: {app: integration-test, part-of: fraud-platform}
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: sim-quick
+          image: fraud/ml-service:__BACKEND_TAG__
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-I", "/test/sim_quick.py"]
+          env:
+            - name: ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: backend-env, key: BOOTSTRAP_ADMIN_PASSWORD}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 500m, memory: 256Mi}}
+          volumeMounts:
+            - {name: script, mountPath: /test, readOnly: true}
+      volumes:
+        - name: script
+          configMap: {name: integration-tests}
