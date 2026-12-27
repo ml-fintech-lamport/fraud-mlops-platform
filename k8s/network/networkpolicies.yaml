@@ -57,6 +57,9 @@ spec:
         - podSelector:
             matchLabels:
               app: ha-probe
+        - podSelector:
+            matchLabels:
+              app: integration-test
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
@@ -832,3 +835,21 @@ spec:
               app: postgres
       ports:
         - {protocol: TCP, port: 5432}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: integration-test-egress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: integration-test
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: api-gateway
+      ports:
+        - {protocol: TCP, port: 8080}
