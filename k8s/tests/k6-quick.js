@@ -15,7 +15,7 @@ export const options = {
 };
 
 export function setup() {
-  // a new pod is refused until the NetworkPolicies know its address; health is not rate limited
+  // a new pod is refused until the NetworkPolicies know its address; a request without a token only returns 401
   for (let i = 0; i < 30; i += 1) {
     if (http.get(`${GATEWAY}/api/v1/customers`).status === 401) break;
     sleep(1);

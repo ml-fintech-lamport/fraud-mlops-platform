@@ -55,10 +55,14 @@ def main():
             sys.exit("FAIL  simulator run status: HTTP %d" % status)
 
     statuses = run.get("httpStatuses", {})
-    print("INFO  status=%s requests=%s httpStatuses=%s" % (run["status"], run["requests"], statuses))
+    fallback = run.get("fallbackRate")
+    print("INFO  status=%s requests=%s httpStatuses=%s fallbackRate=%s" % (run["status"], run["requests"], statuses, fallback))
     bad = {code: count for code, count in statuses.items() if str(code) != "200"}
     if run["status"] != "COMPLETED" or run.get("failure") or not run["requests"] or bad:
         sys.exit("FAIL  simulator run: expected a completed run with only HTTP 200")
+    # risk answers 200 REVIEW/FALLBACK when the model is unreachable: HTTP statuses alone do not show it
+    if fallback != 0:
+        sys.exit("FAIL  simulator run: fallbackRate is %s, the model did not answer every request" % fallback)
     print("RESULT: simulator quick run healthy")
 
 
