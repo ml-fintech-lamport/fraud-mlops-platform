@@ -8,6 +8,7 @@ on:
       - modules/backend
       - k8s/scripts/build-backend-images.sh
       - tools/ci-install-tools.sh
+      - tools/ci-scan-image-secrets.sh
       - .github/workflows/images.yml
   push:
     branches: [main]
@@ -15,6 +16,7 @@ on:
       - modules/backend
       - k8s/scripts/build-backend-images.sh
       - tools/ci-install-tools.sh
+      - tools/ci-scan-image-secrets.sh
       - .github/workflows/images.yml
   workflow_dispatch:
 
@@ -56,6 +58,11 @@ jobs:
             "$RUNNER_TEMP/bin/trivy" image --scanners vuln --severity CRITICAL --exit-code 1 --timeout 20m "$image" || failed=1
           done < "$RUNNER_TEMP/images.txt"
           exit "$failed"
+      - name: Search the images for secrets (before any push)
+        run: |
+          set -euo pipefail
+          mapfile -t images < "$RUNNER_TEMP/images.txt"
+          tools/ci-scan-image-secrets.sh "$RUNNER_TEMP/bin" "${images[@]}"
       - name: Publication is off
         if: env.PUBLISH != 'true'
         run: echo "Images built and scanned, nothing pushed (pull request, other branch, or PUBLISH_IMAGES is not true)."
