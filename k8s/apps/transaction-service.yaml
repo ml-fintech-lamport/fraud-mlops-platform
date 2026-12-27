@@ -103,8 +103,9 @@ spec:
               value: 3s
             - name: BACKEND_HTTP_TIMEOUT
               value: 1s
+            # Above the 3s of the code: a cold risk service took 4.7s and left transactions RECEIVED.
             - name: RISK_HTTP_TIMEOUT
-              value: 3s
+              value: 6s
             - name: EVALUATION_LEASE
               value: 30s
             - name: REVIEW_CONSUMER_ENABLED
