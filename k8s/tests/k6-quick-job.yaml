@@ -25,7 +25,7 @@ spec:
             - name: ADMIN_PASSWORD
               valueFrom: {secretKeyRef: {name: backend-env, key: BOOTSTRAP_ADMIN_PASSWORD}}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
-          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 500m, memory: 256Mi}}
+          resources: {requests: {cpu: 50m, memory: 64Mi, ephemeral-storage: 16Mi}, limits: {cpu: 500m, memory: 256Mi}}
           volumeMounts:
             - {name: script, mountPath: /test, readOnly: true}
       volumes:

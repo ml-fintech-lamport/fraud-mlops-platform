@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 NS=fraud
-[ "${1:-}" = "--confirm" ] || { echo "writes transactions and audit rows: rerun with --confirm"; exit 2; }
+[[ "${1:-}" == "--confirm" ]] || { echo "writes transactions and audit rows: rerun with --confirm"; exit 2; }
 TAG="$(git -C modules/backend rev-parse --short HEAD)"
 
 cleanup() { kubectl -n "$NS" delete job/sim-quick job/k6-quick configmap/integration-tests --ignore-not-found --wait >/dev/null; }
@@ -17,6 +17,7 @@ done
 
 cleanup
 kubectl -n "$NS" create configmap integration-tests --from-file=k8s/scripts/sim_quick.py \
+  --from-file=k8s/scripts/probe_common.py \
   --from-file=k8s/tests/k6-quick.js >/dev/null
 for name in sim-quick k6-quick; do
   echo "== $name"

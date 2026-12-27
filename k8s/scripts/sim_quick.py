@@ -2,41 +2,22 @@
 
 Writes durable data (transactions and audit rows), like the e2e tests.
 """
-import json
 import os
-import socket
 import sys
 import time
 import urllib.error
-import urllib.request
+
+# python -I leaves the script directory out of sys.path
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+from probe_common import send, wait_for  # noqa: E402
 
 GATEWAY = "http://api-gateway:8080"
 CUSTOMERS = 20
 
 
-def wait_for(host, port, seconds=60):
-    """A new pod is refused until the NetworkPolicies know its address: wait for the TCP port."""
-    deadline = time.monotonic() + seconds
-    while True:
-        try:
-            socket.create_connection((host, port), timeout=2).close()
-            return
-        except OSError:
-            if time.monotonic() >= deadline:
-                sys.exit("FAIL  %s:%d not reachable after %ds" % (host, port, seconds))
-            time.sleep(0.5)
-
-
 def call(method, path, token=None, body=None):
-    request = urllib.request.Request(GATEWAY + path, method=method,
-                                     data=None if body is None else json.dumps(body).encode())
-    request.add_header("Content-Type", "application/json")
-    if token:
-        request.add_header("Authorization", "Bearer " + token)
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            raw = response.read()
-            return response.status, json.loads(raw) if raw else None
+        return send(method, GATEWAY + path, body, token)
     except urllib.error.HTTPError as error:
         return error.code, None
 
