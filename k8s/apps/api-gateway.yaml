@@ -103,9 +103,10 @@ spec:
               value: http://notification-service:8086
             - name: SIMULATOR_URL
               value: http://simulator-control:8087
-            # Below the 15s read timeout of the console proxy.
+            # Below the 15s read timeout of the console proxy. Temporary: the code has 10s; go back to it
+            # (and risk to 3s in transaction-service) once warm-up and readiness cover cold starts.
             - name: SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_HTTPCLIENT_RESPONSETIMEOUT
-              value: 14s
+              value: 12s
           resources:
             requests:
               cpu: 100m
