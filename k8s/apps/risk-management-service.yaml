@@ -93,9 +93,9 @@ spec:
             - name: ML_PREDICT_URL
               value: http://ml-service:8000/predict
             - name: ML_CONNECT_TIMEOUT
-              value: 2s
+              value: 500ms
             - name: ML_REQUEST_TIMEOUT
-              value: 5s
+              value: 1500ms
             - name: ML_CIRCUIT_WINDOW_SIZE
               value: "10"
             - name: ML_CIRCUIT_MINIMUM_CALLS

@@ -105,7 +105,7 @@ spec:
               value: http://simulator-control:8087
             # Below the 15s read timeout of the console proxy.
             - name: SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_HTTPCLIENT_RESPONSETIMEOUT
-              value: 14s
+              value: 10s
           resources:
             requests:
               cpu: 100m

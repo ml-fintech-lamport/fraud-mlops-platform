@@ -100,11 +100,11 @@ spec:
                   name: backend-env
                   key: BOOTSTRAP_SERVICE_TRANSACTION_PASSWORD
             - name: AUTH_HTTP_TIMEOUT
-              value: 10s
+              value: 3s
             - name: BACKEND_HTTP_TIMEOUT
-              value: 5s
+              value: 1s
             - name: RISK_HTTP_TIMEOUT
-              value: 8s
+              value: 3s
             - name: EVALUATION_LEASE
               value: 30s
             - name: REVIEW_CONSUMER_ENABLED
