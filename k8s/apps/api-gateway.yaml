@@ -107,6 +107,10 @@ spec:
             # (and risk to 3s in transaction-service) once warm-up and readiness cover cold starts.
             - name: SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_HTTPCLIENT_RESPONSETIMEOUT
               value: 12s
+            # A pod being removed still holds pooled connections until its preStop (5s) ends.
+            # A shorter lifetime retires them first, even under continuous traffic.
+            - name: SPRING_CLOUD_GATEWAY_SERVER_WEBFLUX_HTTPCLIENT_POOL_MAXLIFETIME
+              value: 4s
           resources:
             requests:
               cpu: 100m
