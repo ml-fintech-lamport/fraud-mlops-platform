@@ -22,26 +22,46 @@ TARGETS = {
     "frontend": (8088, "/", None),
 }
 LIMIT_SECONDS = 30.0
+# Fields of the platform error contract. Nothing else of a response is printed.
+ERROR_FIELDS = ("timestamp", "status", "error", "message", "path", "traceId", "details")
+REPORTED_FAILURES = 20  # per probe: a long outage must not flood the log
+
+
+def error_body(raw):
+    try:
+        body = json.loads(raw)
+        return json.dumps({k: body[k] for k in ERROR_FIELDS if k in body})[:600]
+    except (ValueError, TypeError):
+        return "not a JSON object (%d bytes)" % len(raw)
 
 
 def get(url, token=None, timeout=2):
+    """(status, detail). The detail is empty on 200, else what identifies the failure."""
     request = urllib.request.Request(url)
     if token:
         request.add_header("Authorization", "Bearer " + token)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.status
+            return response.status, ""
     except urllib.error.HTTPError as error:
-        return error.code
-    except Exception:
-        return 0
+        try:
+            body = error_body(error.read(4096))
+        except Exception as read_error:
+            body = "unreadable (%s)" % type(read_error).__name__
+        return error.code, "traceId=%s body=%s" % (error.headers.get("X-Trace-Id", "-"), body)
+    except Exception as error:
+        return 0, "no response (%s)" % type(error).__name__
 
 
 def probe(name, url, token, interval, timeout, until, results):
-    samples = []
+    samples, reported = [], 0
     while time.monotonic() < until:
         started = time.monotonic()
-        status = get(url, token, timeout)
+        status, detail = get(url, token, timeout)
+        if status != 200 and reported < REPORTED_FAILURES:
+            reported += 1
+            print("INFO  %s failed at %s status=%d %s"
+                  % (name, time.strftime("%H:%M:%SZ", time.gmtime()), status, detail), flush=True)
         samples.append((started, time.monotonic(), status))
         time.sleep(max(0, interval - (time.monotonic() - started)))
     results[name] = samples
