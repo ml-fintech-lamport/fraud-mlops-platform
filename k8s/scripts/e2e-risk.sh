@@ -6,7 +6,7 @@ set -euo pipefail
 [ "${1:-}" = "--confirm" ] || { echo "this test writes durable data: rerun with --confirm"; exit 2; }
 cd "$(dirname "$0")/../.."
 NS=fraud
-TAG="$(git -C modules/backend rev-parse --short HEAD)"
+TAG="${BACKEND_TAG:-$(git -C modules/backend rev-parse --short HEAD)}"
 FAILED=0
 sql() { kubectl -n "$NS" exec postgres-0 -- psql -U postgres -d "$1" -At -c "$2"; }
 cleanup() { kubectl -n "$NS" delete job/e2e-risk configmap/e2e-risk --ignore-not-found --wait >/dev/null; }
