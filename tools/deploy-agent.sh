@@ -3,7 +3,7 @@
 #
 # Usage: tools/deploy-agent.sh                    deploy the backend pinned by main, if it changed
 #        tools/deploy-agent.sh --check            read-only: say what a run would do
-#        tools/deploy-agent.sh --watch SECONDS    repeat every SECONDS (at least 60)
+#        tools/deploy-agent.sh --watch SECONDS    repeat every SECONDS (at least 300)
 #        tools/deploy-agent.sh --drill [service]  deploy a broken image on purpose and roll it back
 #
 # Nothing in the repository starts this script. Run it from a DEDICATED clone, never a working copy.
@@ -14,7 +14,12 @@
 # you have read the change and checked it out yourself. Pull request refs are never fetched.
 #
 # A deployment changes container images only (kubectl set image), after the audit migration Job.
-# On any failure the previous images are restored. Database migrations are NOT rolled back.
+# On any failure the previous images are restored. A database migration cannot be undone that way, so a
+# backend that changes one is left to a manual deployment.
+#
+# Each deployment runs the integration tests, which WRITE DURABLE DATA (transactions, audit rows).
+# To deploy nothing for a while (before a demo): touch $STATE/pause, and remove it to resume.
+# STATE is ~/.local/state/fraud-deploy unless DEPLOY_STATE is set.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -37,7 +42,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --check) MODE=check ;;
     --watch)
-      [[ "${2:-}" =~ ^[0-9]+$ ]] && [ "$2" -ge 60 ] || { echo "--watch needs a number of seconds, at least 60" >&2; exit 2; }
+      # GitHub allows 60 anonymous API calls an hour and a round makes up to 2
+      [[ "${2:-}" =~ ^[0-9]+$ ]] && [ "$2" -ge 300 ] || { echo "--watch needs a number of seconds, at least 300" >&2; exit 2; }
       WATCH="$2"; shift ;;
     --drill) MODE=drill; if [ -n "${2:-}" ]; then DRILL="$2"; shift; fi ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -107,9 +113,14 @@ rollback() {
 
 # shellcheck disable=SC2329 # called by the trap below
 on_exit() {
+  local code=$?
   if [ -f "$STATE/in-progress" ] && [ "$ROLLBACK_TRIED" -eq 0 ]; then
     log "interrupted during a change"
     rollback || log "ROLLBACK FAILED: act by hand, see $STATE/in-progress"
+  fi
+  # a watching agent that dies must say so (130: stopped by you)
+  if [ "$WATCH" -gt 0 ] && [ "$code" -ne 0 ] && [ "$code" -ne 130 ]; then
+    notify error "the deployment agent stopped (exit $code): nothing is watched any more" "${LAST_MAIN:-}"
   fi
 }
 trap on_exit EXIT
@@ -174,7 +185,7 @@ drill() {
 }
 
 deploy_once() {
-  local main sha tag deployed status files s changed=0
+  local main sha tag deployed status compare direction files s changed=0
 
   if [ -f "$STATE/in-progress" ]; then
     log "a previous run stopped during a change"
@@ -185,6 +196,7 @@ deploy_once() {
     fetch -q --no-tags --no-recurse-submodules "$REMOTE" +refs/heads/main:refs/remotes/agent/main \
     || { log "cannot fetch main"; return 0; }
   main="$(git rev-parse refs/remotes/agent/main)"
+  LAST_MAIN="$main"
   git merge-base --is-ancestor HEAD "$main" || fail "the reviewed commit is not on main"
   if ! git diff --quiet HEAD "$main" -- k8s tools Makefile .gitmodules; then
     [ "$MODE" = check ] || [ "$(cat "$STATE/waiting" 2>/dev/null)" = "$main" ] \
@@ -200,6 +212,8 @@ deploy_once() {
     [ "$(image_of "$s")" = "fraud/$s:$tag" ] || changed=1
   done
   [ "$changed" -eq 1 ] || { log "backend $tag already deployed"; return 0; }
+  [ "$MODE" = check ] || [ ! -f "$STATE/pause" ] \
+    || { log "paused: backend $tag waits until $STATE/pause is removed"; return 0; }
   [ "$(cat "$STATE/failed" 2>/dev/null)" != "$tag" ] \
     || { log "backend $tag already failed: fix it on main, or remove $STATE/failed to retry"; return 0; }
 
@@ -210,12 +224,15 @@ deploy_once() {
     identical | behind) ;;
     *) log "REFUSED: backend $tag is not on the main branch of fraud-backend ($status)"; return 0 ;;
   esac
-  # ConfigMaps are built from these fixtures and are not updated here
+  # ConfigMaps are built from the fixtures and are not updated here; a migration cannot be rolled back;
+  # and when the pin moves backwards the list of changed files says nothing about either
   deployed="$(image_of api-gateway)"; deployed="${deployed##*:}"
-  files="$(curl -fsS -m 30 "$API/fraud-backend/compare/$deployed...$sha" | jq -r '.files[].filename')" \
+  compare="$(curl -fsS -m 30 "$API/fraud-backend/compare/$deployed...$sha")" \
+    && direction="$(jq -r .status <<<"$compare")" && files="$(jq -r '.files[].filename' <<<"$compare")" \
     || { log "cannot list what $tag changes"; return 0; }
-  if [ "$(grep -c . <<<"$files")" -ge 300 ] || grep -q '^scripts/fixtures/' <<<"$files"; then
-    log "MANUAL: backend $tag changes scripts/fixtures (or too many files to tell): deploy by hand"
+  if [[ "$direction" != ahead && "$direction" != identical ]] || [ "$(grep -c . <<<"$files")" -ge 300 ] \
+    || grep -qE '^scripts/fixtures/|/db/migration/' <<<"$files"; then
+    log "MANUAL: backend $tag changes fixtures or a migration, goes backwards, or is too large to tell: deploy by hand"
     return 0
   fi
 
