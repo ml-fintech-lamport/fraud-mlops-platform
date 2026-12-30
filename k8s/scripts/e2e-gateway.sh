@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 NS=fraud
-TAG="$(git -C modules/backend rev-parse --short HEAD)"
+TAG="${BACKEND_TAG:-$(git -C modules/backend rev-parse --short HEAD)}"
 cleanup() { kubectl -n "$NS" delete job/e2e-gateway configmap/e2e-gateway --ignore-not-found --wait >/dev/null; }
 cleanup
 trap cleanup EXIT

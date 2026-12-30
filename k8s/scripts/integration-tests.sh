@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 NS=fraud
 [[ "${1:-}" == "--confirm" ]] || { echo "writes transactions and audit rows: rerun with --confirm"; exit 2; }
-TAG="$(git -C modules/backend rev-parse --short HEAD)"
+TAG="${BACKEND_TAG:-$(git -C modules/backend rev-parse --short HEAD)}"
 
 cleanup() { kubectl -n "$NS" delete job/sim-quick job/k6-quick configmap/integration-tests --ignore-not-found --wait >/dev/null; }
 trap cleanup EXIT
