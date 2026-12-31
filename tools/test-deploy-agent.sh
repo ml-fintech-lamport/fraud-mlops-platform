@@ -129,6 +129,15 @@ check "fixtures changed: left to a manual deployment" eval 'said MANUAL && untou
 setup migration; bump; CHANGED_FILE=services/x/src/main/resources/db/migration/V9__x.sql run
 check "new migration: left to a manual deployment" eval 'said MANUAL && untouched'
 
+setup outbox; bump; CHANGED_FILE=libraries/fraud-outbox/src/main/resources/outbox/schema.sql run
+check "outbox schema changed: left to a manual deployment" eval 'said MANUAL && untouched'
+
+setup databases; bump; CHANGED_FILE=infra/postgres/03-event-services.sql run
+check "database init SQL changed: left to a manual deployment" eval 'said MANUAL && untouched'
+
+setup outboxcode; bump; CHANGED_FILE=libraries/fraud-outbox/src/main/java/outbox/Relay.java run
+check "outbox code without a schema change: deployed" all_on 2222222
+
 setup backwards; bump; PIN_STATUS=behind run
 check "pin moved backwards: left to a manual deployment" eval 'said MANUAL && untouched'
 
