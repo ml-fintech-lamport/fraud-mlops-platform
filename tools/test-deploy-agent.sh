@@ -52,7 +52,7 @@ cat >"$WORK/bin/curl" <<'EOF'
 url="${!#}"; for a in "$@"; do [[ "$a" != https://* ]] || url="$a"; done
 case "$url" in
   */compare/main...*) echo "{\"status\":\"${BACKEND_STATUS:-identical}\"}" ;;
-  */compare/*) echo "{\"files\":[{\"filename\":\"${CHANGED_FILE:-services/a.java}\"}]}" ;;
+  */compare/*) echo "{\"status\":\"${PIN_STATUS:-ahead}\",\"files\":[{\"filename\":\"${CHANGED_FILE:-services/a.java}\"}]}" ;;
   *) : ;;
 esac
 EOF
@@ -125,6 +125,23 @@ check "backend commit not on its main: refused" eval 'said REFUSED && untouched'
 
 setup fixtures; bump; CHANGED_FILE=scripts/fixtures/x.py run
 check "fixtures changed: left to a manual deployment" eval 'said MANUAL && untouched'
+
+setup migration; bump; CHANGED_FILE=services/x/src/main/resources/db/migration/V9__x.sql run
+check "new migration: left to a manual deployment" eval 'said MANUAL && untouched'
+
+setup backwards; bump; PIN_STATUS=behind run
+check "pin moved backwards: left to a manual deployment" eval 'said MANUAL && untouched'
+
+setup paused; bump; mkdir -p "$DEPLOY_STATE"; touch "$DEPLOY_STATE/pause"; run
+check "paused: nothing changes" eval 'said "paused:" && untouched'
+rm "$DEPLOY_STATE/pause"; run
+check "pause removed: deployed" all_on 2222222
+
+setup often; run --watch 299
+check "--watch under 300 s: refused" eval 'said "at least 300" && [ $RC -eq 2 ]'
+
+setup stops; git -C "$FAKE/agent" commit -q --allow-empty -m local; run --watch 300
+check "a watching agent that stops says so" eval 'said "agent stopped" && [ $RC -eq 1 ]'
 
 setup missing; bump; NODE_TAG=9999999 run
 check "image missing on a node: nothing changes" untouched
