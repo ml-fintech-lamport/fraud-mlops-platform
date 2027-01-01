@@ -16,6 +16,7 @@ B=20270102T020000Z
 mkdir -p "$WORK/bin"
 cat >"$WORK/bin/kubectl" <<'FAKE'
 #!/usr/bin/env bash
+[[ "$1 $2" == "--context k3d-fraud" ]] || { echo "wrong context: $*" >&2; exit 1; }
 case "$*" in
   *volumeName*) echo pv-1 ;;
   *nodeAffinity*) echo node-1 ;;
@@ -41,9 +42,15 @@ mkdir -m 700 "$KEYS"
 GNUPGHOME="$KEYS" gpg --batch --quiet --passphrase '' --quick-generate-key throwaway default default never 2>/dev/null
 GNUPGHOME="$KEYS" gpg --armor --export throwaway >"$WORK/public.asc"
 GNUPGHOME="$KEYS" gpg --batch --armor --export-secret-keys throwaway >"$WORK/private.asc"
+GNUPGHOME="$KEYS" gpg --batch --export-secret-keys throwaway >"$WORK/private.gpg"
+GNUPGHOME="$KEYS" gpg --batch --quiet --passphrase '' --quick-generate-key other default default never 2>/dev/null
+GNUPGHOME="$KEYS" gpg --armor --export other >"$WORK/other.asc"
+GNUPGHOME="$KEYS" gpg --armor --export >"$WORK/both.asc"
+FPR="$(GNUPGHOME="$KEYS" gpg --with-colons --list-keys throwaway | awk -F: '$1=="fpr" {print $10; exit}')"
 
 setup() { # name: two complete backups and an unfinished one
   export SOURCE="$WORK/$1/source" BACKUP_EXPORT_DIR="$WORK/$1/cloud/fraud-backups" BACKUP_PUBLIC_KEY="$WORK/public.asc"
+  export BACKUP_KEY_FPR="$FPR"
   OUT=""
   mkdir -p "$WORK/$1/cloud" "$SOURCE/$A" "$SOURCE/$B" "$SOURCE/20270103T020000Z.partial"
   for stamp in "$A" "$B"; do
@@ -96,13 +103,31 @@ check "copy that differs: error, no file left" eval 'said "differs" && [ $(files
 setup private; BACKUP_PUBLIC_KEY="$WORK/private.asc" run
 check "private key given by mistake: refused" eval 'said "PRIVATE key" && [ $(files) -eq 0 ] && [ $RC -eq 1 ]'
 
+setup binary; BACKUP_PUBLIC_KEY="$WORK/private.gpg" run
+check "private key in binary form: refused" eval 'said "PRIVATE key" && [[ $(files) -eq 0 && $RC -eq 1 ]]'
+
+setup replaced; BACKUP_PUBLIC_KEY="$WORK/other.asc" run
+check "public key replaced: refused" eval 'said "expected $FPR" && [[ $(files) -eq 0 && $RC -eq 1 ]]'
+
+setup several; BACKUP_PUBLIC_KEY="$WORK/both.asc" run
+check "several keys in the file: refused" eval 'said "not one OpenPGP" && [[ $(files) -eq 0 && $RC -eq 1 ]]'
+
+# the script in a tree of its own, so that the result does not depend on the fingerprint of this repository
+setup pinned; unset BACKUP_KEY_FPR
+mkdir -p "$WORK/tree/k8s/scripts" "$WORK/tree/k8s/backup"; /bin/cp "$EXPORT" "$WORK/tree/k8s/scripts/"
+REAL="$EXPORT"; EXPORT="$WORK/tree/k8s/scripts/backup-export.sh"; run
+check "no pinned fingerprint: refused" eval 'said "no expected fingerprint" && [[ $(files) -eq 0 && $RC -eq 1 ]]'
+echo "$FPR" >"$WORK/tree/k8s/backup/export-key.fpr"; run
+check "fingerprint read from the repository: copied" eval '[[ $(copies) -eq 2 && $RC -eq 0 ]]'
+EXPORT="$REAL"
+
 setup nokey; BACKUP_PUBLIC_KEY="$WORK/absent.asc" run
 check "no public key: refused" eval 'said "no public key" && [ $RC -eq 1 ]'
 
 setup badkey; echo garbage >"$WORK/garbage.asc"; BACKUP_PUBLIC_KEY="$WORK/garbage.asc" run
-check "invalid public key: refused" eval 'said "not an OpenPGP public key" && [ $(files) -eq 0 ] && [ $RC -eq 1 ]'
+check "invalid public key: refused" eval 'said "not one OpenPGP public key" && [ $(files) -eq 0 ] && [ $RC -eq 1 ]'
 
 setup nocloud; rmdir "$WORK/nocloud/cloud"; run
 check "OneDrive folder missing: refused, not created" eval 'said "does not exist" && [ ! -d "$WORK/nocloud/cloud" ]'
 
-if [ "$FAILED" -eq 0 ]; then echo "RESULT: all tests passed"; else echo "RESULT: FAILED"; exit 1; fi
+if [[ "$FAILED" -eq 0 ]]; then echo "RESULT: all tests passed"; else echo "RESULT: FAILED"; exit 1; fi
