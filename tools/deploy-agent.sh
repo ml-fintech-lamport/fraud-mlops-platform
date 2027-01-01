@@ -14,8 +14,9 @@
 # you have read the change and checked it out yourself. Pull request refs are never fetched.
 #
 # A deployment changes container images only (kubectl set image), after the audit migration Job.
-# On any failure the previous images are restored. A database migration cannot be undone that way, so a
-# backend that changes one is left to a manual deployment.
+# On any failure the previous images are restored. Only audit-service migrates in a Job: the other services
+# with a database migrate when their new pod starts, so a rollback cannot undo a migration. A backend that
+# changes a migration, or any file that is applied by hand, is therefore left to a manual deployment.
 #
 # Each deployment runs the integration tests, which WRITE DURABLE DATA (transactions, audit rows).
 # To deploy nothing for a while (before a demo): touch $STATE/pause, and remove it to resume.
@@ -201,7 +202,7 @@ deploy_once() {
   if ! git diff --quiet HEAD "$main" -- k8s tools Makefile .gitmodules; then
     [ "$MODE" = check ] || [ "$(cat "$STATE/waiting" 2>/dev/null)" = "$main" ] \
       || { notify pending "waiting for review: k8s/ or tools/ changed on main" "$main"; echo "$main" >"$STATE/waiting"; }
-    log "review it, then check it out: git diff HEAD $main -- k8s tools Makefile .gitmodules"
+    log "review it, apply by hand what changed in k8s/, then check it out: git diff HEAD $main -- k8s tools Makefile .gitmodules"
     return 0
   fi
 
@@ -224,15 +225,20 @@ deploy_once() {
     identical | behind) ;;
     *) log "REFUSED: backend $tag is not on the main branch of fraud-backend ($status)"; return 0 ;;
   esac
-  # ConfigMaps are built from the fixtures and are not updated here; a migration cannot be rolled back;
-  # and when the pin moves backwards the list of changed files says nothing about either
+  # Left to a manual deployment:
+  # - scripts/fixtures: ConfigMaps are built from them and are not updated here
+  # - db/migration: a migration runs at the start of the new pod (audit: in its Job), so a rollback cannot undo it
+  # - outbox/schema.sql: reference only, each producer copies it into its own migration (caught as a precaution)
+  # - infra/: databases, roles and RabbitMQ settings, applied by apply-data-layer.sh and never here
+  # - scripts/init_local_env.py: generates what make-secrets.sh puts in the Secrets (RabbitMQ rights, JWT)
+  # - a pin that moves backwards: the list of changed files then says nothing about any of them
   deployed="$(image_of api-gateway)"; deployed="${deployed##*:}"
   compare="$(curl -fsS -m 30 "$API/fraud-backend/compare/$deployed...$sha")" \
     && direction="$(jq -r .status <<<"$compare")" && files="$(jq -r '.files[].filename' <<<"$compare")" \
     || { log "cannot list what $tag changes"; return 0; }
   if [[ "$direction" != ahead && "$direction" != identical ]] || [ "$(grep -c . <<<"$files")" -ge 300 ] \
-    || grep -qE '^scripts/fixtures/|/db/migration/' <<<"$files"; then
-    log "MANUAL: backend $tag changes fixtures or a migration, goes backwards, or is too large to tell: deploy by hand"
+    || grep -qE '^scripts/(fixtures/|init_local_env\.py$)|^infra/|/db/migration/|/outbox/schema\.sql$' <<<"$files"; then
+    log "MANUAL: backend $tag changes a migration or files applied by hand, goes backwards, or is too large to tell: deploy by hand"
     return 0
   fi
 

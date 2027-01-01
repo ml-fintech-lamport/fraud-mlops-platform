@@ -115,7 +115,7 @@ echo fraud/auth-service:2222222 >"$FAKE/images/auth-service"; run
 check "interrupted run: restored at the next start" all_on 1111111
 
 setup code; echo 'echo owned' >"$FAKE/seed/k8s/scripts/verify-apps.sh"; git -C "$FAKE/seed" add k8s; bump; run
-check "k8s/ changed on main: waits for a review" eval 'said "waiting for review" && untouched'
+check "k8s/ changed on main: waits for a review" eval 'said "waiting for review" && said "apply by hand" && untouched'
 
 setup pr; bump refs/pull/7/head; run
 check "a pull request is never deployed" eval 'said "1111111 already deployed" && untouched'
@@ -128,6 +128,21 @@ check "fixtures changed: left to a manual deployment" eval 'said MANUAL && untou
 
 setup migration; bump; CHANGED_FILE=services/x/src/main/resources/db/migration/V9__x.sql run
 check "new migration: left to a manual deployment" eval 'said MANUAL && untouched'
+
+setup outbox; bump; CHANGED_FILE=libraries/fraud-outbox/src/main/resources/outbox/schema.sql run
+check "outbox schema changed: left to a manual deployment" eval 'said MANUAL && untouched'
+
+setup databases; bump; CHANGED_FILE=infra/postgres/03-event-services.sql run
+check "database init SQL changed: left to a manual deployment" eval 'said MANUAL && untouched'
+
+setup broker; bump; CHANGED_FILE=infra/rabbitmq/rabbitmq.conf run
+check "RabbitMQ settings changed: left to a manual deployment" eval 'said MANUAL && untouched'
+
+setup secrets; bump; CHANGED_FILE=scripts/init_local_env.py run
+check "Secret generator changed: left to a manual deployment" eval 'said MANUAL && untouched'
+
+setup outboxcode; bump; CHANGED_FILE=libraries/fraud-outbox/src/main/java/outbox/Relay.java run
+check "outbox code without a schema change: deployed" all_on 2222222
 
 setup backwards; bump; PIN_STATUS=behind run
 check "pin moved backwards: left to a manual deployment" eval 'said MANUAL && untouched'
