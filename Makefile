@@ -124,10 +124,13 @@ k8s-netpol-test:
 k8s-netpol-down: ## Roll back: remove every policy of the file
 > kubectl delete -f k8s/network/networkpolicies.yaml --ignore-not-found
 
-.PHONY: k8s-backup-up k8s-backup-test
+.PHONY: k8s-backup-up k8s-backup-test k8s-backup-export
 
 k8s-backup-up: ## Nightly PostgreSQL and MLflow artifact backup
 > ./k8s/scripts/apply-backup.sh
 
 k8s-backup-test:
 > ./k8s/scripts/backup-restore-test.sh
+
+k8s-backup-export: ## Copy the backups, encrypted, to OneDrive (docs/offsite-backup.md)
+> ./k8s/scripts/backup-export.sh
