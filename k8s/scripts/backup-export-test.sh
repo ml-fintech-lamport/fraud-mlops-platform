@@ -9,15 +9,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 IMAGE=postgres:17-alpine # same version as the cluster
-[ $# -eq 2 ] || { echo "usage: $0 <stamp>.tar.gpg PRIVATE_KEY_FILE" >&2; exit 2; }
+[[ $# -eq 2 ]] || { echo "usage: $0 <stamp>.tar.gpg PRIVATE_KEY_FILE" >&2; exit 2; }
 FILE="$1" KEY="$2"
 fail() { echo "FAIL  $*" >&2; exit 1; }
-[ -f "$FILE" ] || fail "$FILE not found"
-[ -f "$KEY" ] || fail "$KEY not found"
+[[ -f "$FILE" ]] || fail "$FILE not found"
+[[ -f "$KEY" ]] || fail "$KEY not found"
 grep -q 'BEGIN PGP PRIVATE KEY' "$KEY" || fail "$KEY is not an armored private key"
 
-if [ -f "$FILE.sha256" ]; then
-  [ "$(sha256sum <"$FILE" | cut -d' ' -f1)" = "$(cut -d' ' -f1 "$FILE.sha256")" ] || fail "$FILE is damaged"
+if [[ -f "$FILE.sha256" ]]; then
+  [[ "$(sha256sum <"$FILE" | cut -d' ' -f1)" == "$(cut -d' ' -f1 "$FILE.sha256")" ]] || fail "$FILE is damaged"
   echo "OK    the file is the one that was written"
 fi
 # before the pipeline: a download must not hide the passphrase prompt

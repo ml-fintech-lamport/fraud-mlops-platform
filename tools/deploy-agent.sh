@@ -238,7 +238,10 @@ deploy_once() {
     || { log "cannot list what $tag changes"; return 0; }
   if [[ "$direction" != ahead && "$direction" != identical ]] || [ "$(grep -c . <<<"$files")" -ge 300 ] \
     || grep -qE '^scripts/(fixtures/|init_local_env\.py$)|^infra/|/db/migration/|/outbox/schema\.sql$' <<<"$files"; then
-    log "MANUAL: backend $tag changes a migration or files applied by hand, goes backwards, or is too large to tell: deploy by hand"
+    log "MANUAL: backend $tag changes a migration or files applied by hand, goes backwards, or is too large to tell: deploy by hand (README.md)"
+    # once per tag: the log line comes back at every round, the notification must not
+    [[ "$MODE" == check || "$(cat "$STATE/manual" 2>/dev/null)" == "$tag" ]] \
+      || { notify pending "backend $tag needs a manual deployment, see README.md" "$main"; echo "$tag" >"$STATE/manual"; }
     return 0
   fi
 

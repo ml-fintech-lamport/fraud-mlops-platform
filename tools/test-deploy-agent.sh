@@ -50,6 +50,7 @@ EOF
 cat >"$WORK/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 url="${!#}"; for a in "$@"; do [[ "$a" != https://* ]] || url="$a"; done
+echo "curl $url" >>"$FAKE/calls"
 case "$url" in
   */compare/main...*) echo "{\"status\":\"${BACKEND_STATUS:-identical}\"}" ;;
   */compare/*) echo "{\"status\":\"${PIN_STATUS:-ahead}\",\"files\":[{\"filename\":\"${CHANGED_FILE:-services/a.java}\"}]}" ;;
@@ -140,6 +141,17 @@ check "RabbitMQ settings changed: left to a manual deployment" eval 'said MANUAL
 
 setup secrets; bump; CHANGED_FILE=scripts/init_local_env.py run
 check "Secret generator changed: left to a manual deployment" eval 'said MANUAL && untouched'
+
+notified() { grep -c '/statuses/' "$FAKE/calls"; }
+setup pending; bump; mkdir -p "$DEPLOY_STATE"; echo fake >"$DEPLOY_STATE/status-token"; export CHANGED_FILE=infra/x
+run --check
+check "manual deployment, --check: no notification" eval 'said MANUAL && [[ $(notified) -eq 0 ]]'
+run; first="$OUT"; run
+check "manual deployment: notified once, logged every time" eval \
+  'grep -q "NOTIFY pending: backend 2222222 needs a manual" <<<"$first" && ! said NOTIFY && said MANUAL && [[ $(notified) -eq 1 ]]'
+NEW=3333333333333333333333333333333333333333 bump; run
+check "next backend to deploy by hand: notified again" eval 'said "NOTIFY pending: backend 3333333" && [[ $(notified) -eq 2 ]] && untouched'
+unset CHANGED_FILE
 
 setup outboxcode; bump; CHANGED_FILE=libraries/fraud-outbox/src/main/java/outbox/Relay.java run
 check "outbox code without a schema change: deployed" all_on 2222222
