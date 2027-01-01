@@ -1,12 +1,14 @@
 #!/bin/sh
 # Runs inside the pg-backup pod. Dumps the roles (without passwords) and every database, copies the
-# MLflow artifacts, and removes backups older than BACKUP_RETENTION_DAYS (7). POSIX sh (alpine image).
+# MLflow artifacts, and removes backups older than BACKUP_RETENTION_DAYS (7), but never the 7 most recent
+# ones: after a long stop, old backups may be the only good ones. POSIX sh (alpine image).
 # Environment: PGHOST PGUSER PGPASSWORD; BACKUP_DIR, ARTIFACTS_DIR and BACKUP_RETENTION_DAYS are optional.
 set -eu
 umask 077
 BACKUP_DIR="${BACKUP_DIR:-/backups}"
 ARTIFACTS_DIR="${ARTIFACTS_DIR:-/mlartifacts}"
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-7}"
+KEEP=7 # finished backups that are never removed, whatever their age; not a setting on purpose
 DATABASES="auth_db customer_db transaction_db risk_db audit_db notification_db mlflow"
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -50,8 +52,14 @@ echo "OK    backup $stamp ($(du -sh "$BACKUP_DIR/$stamp" | cut -f1))"
 
 # names are UTC timestamps, so comparing them as text compares their age
 cutoff="$(date -u -d "@$(($(date +%s) - RETENTION_DAYS * 86400))" +%Y%m%dT%H%M%SZ)"
-find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '????????T??????Z' | while read -r old; do
+kept=0
+find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '????????T??????Z' | sort -r | while read -r old; do
   name="$(basename "$old")"
+  # newest first; only a finished backup counts, and SHA256SUMS is the last file it gets
+  if [ "$kept" -lt "$KEEP" ] && [ -f "$old/SHA256SUMS" ]; then
+    kept=$((kept + 1))
+    continue
+  fi
   if [ "$(printf '%s\n%s\n' "$name" "$cutoff" | sort | head -n 1)" = "$name" ]; then
     rm -rf "${BACKUP_DIR:?}/${name:?}"
     echo "removed $name (older than $RETENTION_DAYS days)"
