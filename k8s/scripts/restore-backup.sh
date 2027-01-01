@@ -12,8 +12,9 @@
 #   --check        reads the backup and compares it with its checksums, changes nothing
 #   --new-secrets  the Secrets are not the ones of the time of the backup (rebuilt machine): see below
 #
-# It STOPS every service of the namespace, and starts them again at the end. It deletes nothing: the current
-# databases are renamed <name>_before_<restore id>, and --undo puts them back.
+# --confirm and --undo STOP every service of the namespace, and start them again at the end. Both ask you to type
+# the name of the context first. Nothing is deleted: the current databases are renamed
+# <name>_before_<restore id>, and --undo puts them back. If the script was killed, --undo repairs: docs/restore.md
 #
 # The backup holds the password hashes of the accounts, and auth-service never changes an existing account.
 # After a rebuild with new Secrets nobody could log in, transaction-service included. --new-secrets copies the
@@ -90,14 +91,26 @@ start_services() { # [name]: this one only
   while read -r name replicas; do
     [[ -z "$name" ]] || k scale deployment "$name" --replicas="$replicas" >/dev/null
   done <<<"$list"
+  # before the wait: a service that does not start must not leave the backups suspended
+  [[ $# -gt 0 ]] || k patch cronjob pg-backup -p '{"spec":{"suspend":false}}' >/dev/null
   while read -r name replicas; do
     [[ -n "$name" ]] || continue
     k rollout status deployment "$name" --timeout=300s </dev/null >/dev/null || fail "$name does not start"
     k annotate deployment "$name" "$REPLICAS-" >/dev/null
     ok "$name started ($replicas)"
   done <<<"$list"
-  [[ $# -gt 0 ]] || k patch cronjob pg-backup -p '{"spec":{"suspend":false}}' >/dev/null
 }
+
+# On the terminal itself: the standard input may be the archive.
+ask() { # what will happen
+  local answer=""
+  { exec 3<>/dev/tty; } 2>/dev/null || fail "no terminal to confirm on: nothing changed"
+  printf '%s\nAll the services of %s will stop. Type the name of the context to continue: ' "$1" "$CONTEXT" >&3
+  read -r answer <&3 || true
+  exec 3>&-
+  [[ "$answer" == "$CONTEXT" ]] || fail "cancelled, nothing changed"
+}
+cleanup() { pod rm -rf "$STAGE" </dev/null >/dev/null 2>&1 || true; }
 
 exists() { [[ "$(sql postgres "select 1 from pg_database where datname = '$1'")" == 1 ]]; }
 rename() { # from to
@@ -119,17 +132,42 @@ undo() { # restore id
 if [[ "$MODE" == --undo ]]; then
   found=0
   for db in $DATABASES; do ! exists "${db}_before_$SOURCE" || found=1; done
-  [[ "$found" -eq 1 ]] || fail "no database of before restore $SOURCE"
+  if [[ "$found" -eq 0 ]]; then
+    # killed while it was stopping the services: no database has moved
+    [[ -n "$(k get deployment -o jsonpath="{range .items[*]}{.metadata.annotations.${REPLICAS//./\\.}}{end}")" ]] \
+      || fail "no database of before restore $SOURCE"
+    ask "No database was set aside by restore $SOURCE: only the services have to start again."
+    start_services
+    cleanup
+    echo "RESULT: no database had changed, services started"
+    exit 0
+  fi
+  ask "The databases of before restore $SOURCE come back."
+  CHANGED=0
+  # shellcheck disable=SC2329 # called by the trap
+  undo_exit() {
+    local code=$?
+    [[ "$code" -ne 0 ]] || return 0
+    if [[ "$CHANGED" -eq 0 ]]; then
+      echo "== failed before any change: starting the services again" >&2
+      (start_services) || echo "FAIL  act by hand: some services are still stopped" >&2
+    else
+      echo "FAIL  stopped halfway, the services are stopped: run the same command again" >&2
+    fi
+  }
+  trap undo_exit EXIT
+  trap 'exit 130' INT TERM
   stop_services
+  CHANGED=1
   undo "$SOURCE"
   start_services
+  cleanup # left behind if the restore was killed
   echo "RESULT: restore $SOURCE undone"
   exit 0
 fi
 
 # --- read the backup into the postgres pod and check it
 pod sh -c "rm -rf $STAGE && mkdir -m 700 $STAGE" </dev/null # the archive may be on the standard input
-cleanup() { pod rm -rf "$STAGE" </dev/null >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 if [[ "$SOURCE" == - ]]; then
   pod tar -xf - -C "$STAGE" || fail "cannot read the archive"
@@ -154,25 +192,29 @@ if [[ "$NEW_SECRETS" -eq 1 ]]; then
   [[ "$(sql auth_db "select count(*) > 0 from users")" == t ]] \
     || fail "--new-secrets needs the accounts that auth-service creates at its first start"
 fi
+ask "Backup $stamp replaces the seven databases."
 id="$(date -u +%Y%m%d%H%M%S)"
 echo "== restore $id of backup $stamp in context $CONTEXT"
-stop_services
 
+# Set before the services are stopped: whatever fails from here, they start again and the backups resume.
 CHANGED=0
 on_exit() {
   local code=$?
   if [[ "$code" -ne 0 && "$CHANGED" -eq 1 ]]; then
     echo "== failed: putting the previous databases back" >&2
+    (stop_services) || true # some may have started again
     (undo "$id" && start_services) \
       || echo "FAIL  act by hand: the previous databases are called *_before_$id" >&2
   elif [[ "$code" -ne 0 ]]; then
-    (start_services) || true
+    echo "== failed before any change: starting the services again" >&2
+    (start_services) || echo "FAIL  act by hand: some services are still stopped" >&2
   fi
   cleanup
 }
 trap on_exit EXIT
 trap 'exit 130' INT TERM
 
+stop_services
 CHANGED=1
 for db in $DATABASES; do ! exists "$db" || rename "$db" "${db}_before_$id"; done
 ok "current databases set aside (*_before_$id)"

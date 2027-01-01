@@ -10,6 +10,8 @@ and the services start again.
 `CONTEXT` is the kubectl context, for example `k3d-fraud`. It is always written out: the script never uses the
 current one.
 
+Before it stops anything, the script asks you to type the name of the context. There is no option to skip this.
+
 ## 1. Choose the backup
 
 ```
@@ -68,6 +70,26 @@ k8s/scripts/restore-backup.sh --undo CONTEXT <restore id>
 The restore id is printed at the end of the restore. The restored databases are kept, as `<name>_undone_<restore id>`.
 The MLflow files that were added stay in the volume.
 
+### If the script was killed
+
+An error or Ctrl+C is handled: the script puts everything back by itself. If it was killed (closed terminal, computer
+off, `kill -9`), the services are stopped and the nightly backups suspended. Once `postgres-0` is ready again, run
+`--undo` with the restore id, which the script prints **before** it stops the services:
+
+```
+== restore <restore id> of backup <stamp> in context CONTEXT
+```
+
+It puts the previous databases back if they had been set aside, starts the services and resumes the backups. Without
+the id, read it in the names of the databases:
+
+```
+kubectl --context CONTEXT -n fraud exec postgres-0 -- psql -U postgres -Atc "select datname from pg_database"
+```
+
+If no name contains `_before_`, no database has moved: any id of 14 digits then only starts the services again.
+Until `--undo` has run, `/tmp/restore` in the postgres pod still holds the dumps **in clear**.
+
 The databases set aside use space and are in no backup. Nothing removes them: drop them by hand, once you are sure.
 
 ## Limits
@@ -90,6 +112,9 @@ running cluster was only read, to copy one backup.
 | Broken dump in the middle of a restore | previous databases put back, unchanged, services restarted |
 | Undo of a successful restore | previous databases back |
 | Unknown context or stamp, damaged archive | refused, nothing changed |
+
+The confirmation, the restart after services that cannot be stopped, and `--undo` after a killed script came later.
+They are tested offline only, with a fake `kubectl`: `k8s/scripts/test-restore-backup.sh`.
 
 **Never tested:** a restore on the running cluster `k3d-fraud`, with two replicas per service and messages waiting in
 RabbitMQ; a real encrypted copy; a backup older than the backend; another computer.
