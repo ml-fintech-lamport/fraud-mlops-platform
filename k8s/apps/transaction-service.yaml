@@ -121,6 +121,9 @@ spec:
                   key: TRANSACTION_RABBIT_PASSWORD
             - name: JAVA_TOOL_OPTIONS
               value: "-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError"
+            # latency buckets for the p95 and the 2s threshold, see monitoring/README.md
+            - name: MANAGEMENT_METRICS_DISTRIBUTION_SLO_HTTP_SERVER_REQUESTS
+              value: 50ms,100ms,250ms,500ms,1s,2s,3s,6s,12s
           resources:
             requests:
               cpu: 100m
