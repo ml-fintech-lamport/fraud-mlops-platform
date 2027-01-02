@@ -113,6 +113,17 @@ k8s-apps-up:
 k8s-apps-verify:
 > ./k8s/scripts/verify-apps.sh $(APPS)
 
+.PHONY: k8s-hpa-up k8s-hpa-verify k8s-hpa-down
+
+k8s-hpa-up: ## Let the gateway, transaction, risk and ml services add pods under load
+> kubectl apply -f k8s/autoscaling/hpa.yaml
+
+k8s-hpa-verify: ## Check that the autoscalers measure and can act
+> ./k8s/scripts/verify-hpa.sh
+
+k8s-hpa-down: ## Roll back: the services keep the pods they have at that moment
+> kubectl delete -f k8s/autoscaling/hpa.yaml --ignore-not-found
+
 .PHONY: k8s-netpol-up k8s-netpol-test k8s-netpol-down
 
 k8s-netpol-up: ## Apply the NetworkPolicies of the fraud namespace

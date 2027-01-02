@@ -20,6 +20,15 @@ SERVICES=("$@")
 
 fail() { echo "FAIL  $*"; exit 1; }
 render() { sed -e "s/__BACKEND_TAG__/$TAG/g" -e "s|__FRONTEND_IMAGE__|$FRONTEND_IMAGE|g" "$1"; }
+# The autoscaler decides the number of pods: an update under load must not bring it back to the one of the file.
+# 0 means that the services are stopped (restore), and the file applies.
+keep_replicas() { # service, manifest on stdin
+  local now=""
+  if kubectl -n "$NS" get hpa "$1" >/dev/null 2>&1; then
+    now="$(kubectl -n "$NS" get deployment "$1" -o jsonpath='{.spec.replicas}' 2>/dev/null || true)"
+  fi
+  if [[ "${now:-0}" -gt 0 ]]; then sed "s/^  replicas: .*/  replicas: $now/"; else cat; fi
+}
 
 echo "== preconditions"
 kubectl get namespace "$NS" >/dev/null 2>&1 || fail "namespace $NS not found (run: make k8s-data-up)"
@@ -91,7 +100,7 @@ for svc in "${SERVICES[@]}"; do
   fi
 
   echo "== $svc"
-  render "$APPS/$svc.yaml" | kubectl apply -f -
+  render "$APPS/$svc.yaml" | keep_replicas "$svc" | kubectl apply -f -
   if ! kubectl -n "$NS" rollout status "deployment/$svc" --timeout=300s; then
     echo "---- diagnostics for $svc"
     kubectl -n "$NS" get pods -l "app=$svc" -o wide || true

@@ -86,6 +86,24 @@ start. What a pod keeps in an `emptyDir` is lost, for example the reports of `si
 
 `k3d` has a stop command of its own: **NEVER TESTED** here. A power cut: **NEVER TESTED**.
 
+## Autoscaling
+
+**NEVER TESTED** on this cluster, only in a temporary one.
+
+```
+make k8s-hpa-up
+make k8s-hpa-verify
+kubectl -n fraud get hpa --watch
+```
+
+`api-gateway`, `transaction-service` and `risk-management-service` go from 2 to 3 pods, `ml-service` from 2 to 4. A pod
+is added after about one minute of load and removed after five quiet minutes. The reasons for these values are in
+`k8s/autoscaling/hpa.yaml`.
+
+- `make k8s-apps-up` keeps the number of pods of the moment. Applying a manifest in another way brings it back to 2.
+- The rate limits of the gateway are counted per pod: with 3 pods instead of 2, a client is allowed half as much again.
+- After `make k8s-hpa-down`, the services keep the pods they have. Bring them back with `make k8s-apps-up`.
+
 ## Back up
 
 The CronJob `pg-backup` runs every day at 02:00 UTC. It saves the seven databases, the roles without their passwords
