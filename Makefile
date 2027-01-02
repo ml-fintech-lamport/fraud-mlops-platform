@@ -133,7 +133,7 @@ k8s-ingress-verify: ## Check what the entry point serves, and what it must not
 > ./k8s/scripts/verify-ingress.sh
 
 k8s-ingress-down: ## Roll back: close the entry point
-> kubectl delete -f k8s/network/ingress.yaml --ignore-not-found
+> kubectl --context k3d-$(or $(K3D_CLUSTER),fraud) delete -f k8s/network/ingress.yaml --ignore-not-found
 
 .PHONY: k8s-backup-up k8s-backup-test k8s-backup-export
 

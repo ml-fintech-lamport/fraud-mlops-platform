@@ -84,7 +84,10 @@ make k8s-ingress-verify
 make k8s-ingress-down     # closes it again
 ```
 
-`k8s-ingress-up` refuses while the ports 9080 and 9443 listen on every network interface, because the platform would
+These commands act on the cluster `fraud`, whatever the current context is; `K3D_CLUSTER` names another one.
+`k8s-ingress-up` first checks that this cluster does publish the ports 9080 and 9443.
+
+`k8s-ingress-up` refuses while these ports listen on every network interface, because the platform would
 be reachable from the local network. A cluster created from `k8s/cluster/k3d-fraud.yaml` listens on this machine only.
 The ports of an older cluster do not change by themselves: see `docker port k3d-fraud-serverlb`. `ALLOW_LAN=yes` accepts
 the exposure knowingly.

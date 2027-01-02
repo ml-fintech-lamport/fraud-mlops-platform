@@ -2,8 +2,8 @@
 # Usage: k8s/scripts/verify-ingress.sh
 # Read-only: the console and the API answer through the Ingress, and nothing internal does. No login is tried.
 set -euo pipefail
-HTTP_URL="${HTTP_URL:-http://localhost:9080}"
-HTTPS_URL="${HTTPS_URL:-https://localhost:9443}"
+HTTP_URL="http://localhost:${HTTP_PORT:-9080}"
+HTTPS_URL="https://localhost:${HTTPS_PORT:-9443}"
 FAILED=0
 BODY="$(mktemp)"
 trap 'rm -f "$BODY"' EXIT
@@ -11,7 +11,8 @@ get() { curl -sk --max-time 10 -o "$BODY" -w '%{http_code}' "$@" || true; } # ->
 check() { # name, expected status, text expected in the body (or ""), curl arguments
   local name="$1" want="$2" text="$3" got; shift 3
   got="$(get "$@")"
-  if [[ "$got" == "$want" ]] && grep -qi -- "$text" "$BODY"; then echo "OK    $name $got"
+  # grep finds nothing in an empty body, not even an empty text
+  if [[ "$got" == "$want" ]] && { [[ -z "$text" ]] || grep -qi -- "$text" "$BODY"; }; then echo "OK    $name $got"
   else echo "FAIL  $name $got (expected $want${text:+ with \"$text\"})"; FAILED=1; fi
 }
 
