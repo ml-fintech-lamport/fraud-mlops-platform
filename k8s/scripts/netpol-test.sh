@@ -82,7 +82,7 @@ expect() { # open|blocked pod host port
 
 manifest | kubectl apply -f - >/dev/null
 for ns in "$NS" monitoring; do
-  [ "$ns" = "$NS" ] || [ "$MONITORING" = 1 ] || continue
+  [[ "$ns" == "$NS" || "$MONITORING" == 1 ]] || continue
   kubectl -n "$ns" wait --for=condition=ready pod -l role=netpol-test --timeout=60s >/dev/null
 done
 sleep 10 # the policy controller needs a moment to program a new pod
@@ -101,7 +101,7 @@ METRICS=(api-gateway:9090 auth-service:8084 customer-service:8083 transaction-se
   audit-service:8085 notification-service:8086 simulator-control:8087 ml-service:8000 rabbitmq:15692)
 # the label alone is not enough, the pod must be in the monitoring namespace
 for target in "${METRICS[@]}"; do expect blocked netpol-false-prometheus "${target%:*}" "${target#*:}"; done
-if [ "$MONITORING" = 1 ]; then
+if [[ "$MONITORING" == 1 ]]; then
   for target in "${METRICS[@]}"; do
     expect open netpol-prometheus "${target%:*}" "${target#*:}"
     expect blocked netpol-monitoring-stranger "${target%:*}" "${target#*:}"
