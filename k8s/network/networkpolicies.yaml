@@ -1,6 +1,7 @@
 # Default deny in the fraud namespace, then one ingress policy per target and the matching egress.
 # Not covered by policies: kubectl exec and port-forward (they go through the kubelet).
-# Prometheus will need its own ingress rule (management ports) when the observability lot lands.
+# The policies for monitoring are at the end. They select pods of the monitoring namespace by the labels that the
+# Prometheus operator gives them, and allow nothing as long as that namespace does not exist.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -853,3 +854,108 @@ spec:
               app: api-gateway
       ports:
         - {protocol: TCP, port: 8080}
+---
+# Metrics are on the port of the API here: a policy cannot filter the path, the JWT check still protects the API.
+# Each pod listens on one of these ports only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: services-metrics-ingress
+  namespace: fraud
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          - auth-service
+          - customer-service
+          - transaction-service
+          - risk-management-service
+          - audit-service
+          - notification-service
+          - simulator-control
+          - ml-service
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - {protocol: TCP, port: 8000}
+        - {protocol: TCP, port: 8081}
+        - {protocol: TCP, port: 8082}
+        - {protocol: TCP, port: 8083}
+        - {protocol: TCP, port: 8084}
+        - {protocol: TCP, port: 8085}
+        - {protocol: TCP, port: 8086}
+        - {protocol: TCP, port: 8087}
+---
+# management port only: Prometheus does not reach the public API
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-gateway-metrics-ingress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: api-gateway
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - {protocol: TCP, port: 9090}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rabbitmq-metrics-ingress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: rabbitmq
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - {protocol: TCP, port: 15692}
+---
+# POST /internal/alerts, which also asks for its own bearer token
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: notification-alerts-ingress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: notification-service
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alertmanager
+      ports:
+        - {protocol: TCP, port: 8086}
