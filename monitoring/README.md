@@ -2,6 +2,30 @@
 
 Load `monitoring/alert-rules.yml` through Prometheus `rule_files` and send firing alerts to the platform Alertmanager. Import or provision the two JSON files in `monitoring/dashboards/` in Grafana. Select the Prometheus data source for the environment in each dashboard. **Fraud platform health** shows HTTP traffic, relay backlogs and broker failures. **Fraud decisions and model inference** shows persisted decisions, labelled simulator runs and model behavior.
 
+## Installation on the cluster
+
+```
+make k8s-netpol-up          # once: lets Prometheus reach the services
+make k8s-monitoring-up
+make k8s-monitoring-verify
+```
+
+This installs the `kube-prometheus-stack` chart (version and checksum pinned in `k8s/scripts/apply-monitoring.sh`) with `monitoring/kube-prometheus-stack.values.yaml`, and loads the two dashboards. `make k8s-monitoring-down` uninstalls it and keeps the metrics volume and the Grafana password; do not call `helm uninstall` directly, it hangs.
+
+Grafana, Prometheus and Alertmanager are not exposed. Grafana is opened from the workstation, as `admin`; the password is in the Secret `grafana-admin` of namespace `monitoring`, key `admin-password`:
+
+```
+kubectl -n monitoring port-forward service/monitoring-grafana 3000:80
+```
+
+Rights are kept to what each part needs:
+
+- Only `node-exporter` needs the host. It is alone in `monitoring-node` (Pod Security `privileged`); `monitoring` is `restricted`.
+- The chart would let the operator read every Secret of the cluster. Its rights are replaced by `k8s/monitoring/rbac.yaml`, and no part of the stack can read a Secret of `fraud`. Compare that file with the chart when its version changes.
+- The three k3d nodes share one machine: `node-exporter` shows it three times. Use the container metrics for the CPU of a service.
+
+Not connected yet: `alert-rules.yml` and the route of Alertmanager to the console.
+
 ## Scrape targets
 
 Scrape each pod separately. Set the target's `job` label to the service name below and preserve its `instance` label. For Kubernetes, attach the pod namespace as `namespace`. The dashboards and rules group replicas within that namespace. Use one cluster per selected Prometheus data source.

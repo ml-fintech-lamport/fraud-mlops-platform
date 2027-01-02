@@ -1,0 +1,189 @@
+# Values of the kube-prometheus-stack chart. Version and checksum: k8s/scripts/apply-monitoring.sh.
+fullnameOverride: monitoring
+commonLabels:
+  part-of: fraud-platform
+
+# The chart would let the operator read and write every Secret of the cluster, those of fraud included.
+# It has no narrower setting: the rights of the operator and of Prometheus are in k8s/monitoring/rbac.yaml.
+global:
+  rbac:
+    create: false
+
+# k3s runs these in one process: their own endpoints do not exist and would be reported down for ever.
+kubeControllerManager:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+kubeScheduler:
+  enabled: false
+# one API server on one workstation: thousands of series that no dashboard of the project uses
+kubeApiServer:
+  enabled: false
+kubelet:
+  serviceMonitor:
+    # k3s mixes the metrics of its API server and controllers with those of the kubelet: ten times more series
+    metricRelabelings:
+      - action: drop
+        sourceLabels: [__name__]
+        regex: (apiserver|apiextensions|aggregator|authentication|authorization|endpoint_slice|etcd|kine|node_authorizer|node_collector|scheduler|workqueue)_.*
+defaultRules:
+  rules:
+    etcd: false
+    kubeApiserverAvailability: false
+    kubeApiserverBurnrate: false
+    kubeApiserverHistogram: false
+    kubeApiserverSlos: false
+    kubeControllerManager: false
+    kubeProxy: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    windows: false
+
+prometheusOperator:
+  # without the webhook, no job needs cluster rights; the rules are checked with promtool instead
+  admissionWebhooks:
+    enabled: false
+  tls:
+    enabled: false
+  namespaces:
+    releaseNamespace: true
+  kubeletEndpointsEnabled: false
+  kubeletEndpointSliceEnabled: true
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {cpu: 500m, memory: 192Mi}
+  prometheusConfigReloader:
+    resources:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {cpu: 300m, memory: 64Mi}
+
+prometheus:
+  prometheusSpec:
+    # EndpointSlice replaces the deprecated Endpoints API
+    serviceDiscoveryRole: EndpointSlice
+    retention: 15d
+    retentionSize: 4GB
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 5Gi
+    resources:
+      requests: {cpu: 100m, memory: 512Mi}
+      limits: {cpu: "1", memory: 1536Mi}
+  # The Service label "app" becomes the "job" label that the dashboards and the alert rules expect.
+  additionalServiceMonitors:
+    - name: fraud-java-services
+      jobLabel: app
+      namespaceSelector: {matchNames: [fraud]}
+      selector:
+        matchExpressions:
+          - key: app
+            operator: In
+            values:
+              - auth-service
+              - customer-service
+              - transaction-service
+              - risk-management-service
+              - audit-service
+              - notification-service
+      endpoints:
+        - {port: http, path: /actuator/prometheus}
+    - name: fraud-api-gateway
+      jobLabel: app
+      namespaceSelector: {matchNames: [fraud]}
+      selector: {matchLabels: {app: api-gateway}}
+      endpoints:
+        - {port: management, path: /actuator/prometheus}
+    - name: fraud-python-services
+      jobLabel: app
+      namespaceSelector: {matchNames: [fraud]}
+      selector:
+        matchExpressions:
+          - {key: app, operator: In, values: [ml-service, simulator-control]}
+      endpoints:
+        - {port: http, path: /metrics}
+    - name: fraud-rabbitmq
+      jobLabel: app
+      namespaceSelector: {matchNames: [fraud]}
+      selector: {matchLabels: {app: rabbitmq}}
+      endpoints:
+        - {port: prometheus, path: /metrics/per-object}
+    # here and not in the namespace of node-exporter, where the operator has no rights
+    - name: node-exporter
+      jobLabel: jobLabel
+      namespaceSelector: {matchNames: [monitoring-node]}
+      selector: {matchLabels: {jobLabel: node-exporter}}
+      endpoints:
+        - {port: http-metrics}
+
+# No receiver yet: the alerts stay in Alertmanager until the route to the console is added.
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests: {cpu: 10m, memory: 64Mi}
+      limits: {cpu: 300m, memory: 128Mi}
+
+kube-state-metrics:
+  # no secrets and no configmaps: this pod must not be able to read them
+  collectors:
+    - cronjobs
+    - daemonsets
+    - deployments
+    - horizontalpodautoscalers
+    - jobs
+    - namespaces
+    - nodes
+    - persistentvolumeclaims
+    - persistentvolumes
+    - poddisruptionbudgets
+    - pods
+    - replicasets
+    - resourcequotas
+    - services
+    - statefulsets
+  resources:
+    requests: {cpu: 10m, memory: 64Mi}
+    limits: {cpu: 200m, memory: 192Mi}
+
+# The only component that needs the host (network, processes, disk), hence its own privileged namespace.
+prometheus-node-exporter:
+  namespaceOverride: monitoring-node
+  prometheus:
+    monitor:
+      enabled: false
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {cpu: 500m, memory: 96Mi}
+
+grafana:
+  # created by k8s/scripts/apply-monitoring.sh, never in the repository
+  admin:
+    existingSecret: grafana-admin
+  rbac:
+    namespaced: true
+  testFramework:
+    enabled: false
+  grafana.ini:
+    analytics:
+      reporting_enabled: false
+      check_for_updates: false
+      check_for_plugin_updates: false
+    plugins:
+      preinstall_disabled: true
+  sidecar:
+    dashboards:
+      resource: configmap
+      searchNamespace: monitoring # the chart looks in the whole cluster
+    datasources:
+      resource: configmap
+    resources:
+      requests: {cpu: 10m, memory: 96Mi}
+      limits: {cpu: 300m, memory: 192Mi}
+  resources:
+    requests: {cpu: 50m, memory: 192Mi}
+    limits: {cpu: "1", memory: 512Mi}
