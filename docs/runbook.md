@@ -73,6 +73,25 @@ A new database has no decision rules, so `risk-management-service` answers 503 `
 administrator creates them. `./k8s/scripts/e2e-risk.sh --confirm` creates test rules when there are none; it also
 writes durable data. The MLflow accounts and models have to be created again.
 
+## Entry point
+
+**NEVER TESTED** on this cluster, only in a temporary one: the console is on `http://localhost:9080` and
+`https://localhost:9443` (self-signed certificate), and its API under `/api`. Only the name `localhost` answers.
+
+```
+make k8s-ingress-up
+make k8s-ingress-verify
+make k8s-ingress-down     # closes it again
+```
+
+`k8s-ingress-up` refuses while the ports 9080 and 9443 listen on every network interface, because the platform would
+be reachable from the local network. A cluster created from `k8s/cluster/k3d-fraud.yaml` listens on this machine only.
+The ports of an older cluster do not change by themselves: see `docker port k3d-fraud-serverlb`. `ALLOW_LAN=yes` accepts
+the exposure knowingly.
+
+All the requests that enter through these ports have the same address for the gateway: they share one limit of 10
+logins per minute and per gateway pod.
+
 ## Stop
 
 The repository has no command to stop the cluster. What has been done is to shut down the computer or restart Docker
