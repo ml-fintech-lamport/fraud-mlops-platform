@@ -181,7 +181,7 @@ fi
 if [[ " ${SERVICES[*]} " == *" transaction-service "* ]]; then
   echo "== transaction data and queue checks"
   n="$(psql_db transaction_db "SELECT count(*) FROM flyway_schema_history WHERE success;")"
-  [ "$n" = "3" ] && ok "3 Flyway migrations applied" || bad "successful migrations: '$n' (expected 3)"
+  [ "$n" = "4" ] && ok "4 Flyway migrations applied" || bad "successful migrations: '$n' (expected 4)"
   queues="$(kubectl -n "$NS" exec rabbitmq-0 -- rabbitmqctl -q list_queues -p fraud name messages consumers --no-table-headers 2>/dev/null || true)"
   read -r msgs cons <<<"$(awk '$1=="transaction-review.q" {print $2, $3}' <<<"$queues")"
   [ "${cons:-0}" -ge 1 ] && ok "transaction-review.q has $cons consumer(s)" || bad "no consumer on transaction-review.q"
