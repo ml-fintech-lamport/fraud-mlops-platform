@@ -15,7 +15,7 @@ Scrape each pod separately. Set the target's `job` label to the service name bel
 | `auth-service` | 8084 | `/actuator/prometheus` |
 | `audit-service` | 8085 | `/actuator/prometheus` |
 | `notification-service` | 8086 | `/actuator/prometheus` |
-| `ml-service` | 8000 | `/metrics` |
+| `ml-service` | 9100 (metrics container) | `/metrics` |
 | `simulator-control` | 8087 | `/metrics` |
 | `rabbitmq` | 15692 | `/metrics/per-object` (`rabbitmq_prometheus` plugin) |
 
@@ -36,6 +36,17 @@ The application endpoints expose their own metrics. Prometheus supplies `up{job,
 | RabbitMQ dead letters | `rabbitmq_queue_messages_ready{vhost,queue}` for vhost `fraud` and queues ending in `.dlq`. |
 
 Run some simulated traffic to populate the outcome counters and latency histograms. An idle interval produces no latency percentile. The team demo's synthetic labels exercise the dashboard; model performance estimates require the ML team's held-out data.
+
+## Where alerts go
+
+Alertmanager posts firing alerts to `notification-service` (`POST /internal/alerts`), which shows them in the console.
+There is no second channel, by decision (2027-01-02): no e-mail is sent.
+
+**Limit:** the console cannot show an alert about its own path. If `notification-service`, PostgreSQL, `api-gateway` or
+`frontend` is down, nobody is told. The alert stays visible in Alertmanager and Grafana, which must be opened by hand.
+
+The network path is open only for the pods labelled `app.kubernetes.io/name: prometheus` or `alertmanager` in the
+namespace `monitoring` (`k8s/network/networkpolicies.yaml`, checked by `make k8s-netpol-test`).
 
 ## Initial alert thresholds
 

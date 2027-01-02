@@ -212,6 +212,16 @@ if [[ " ${SERVICES[*]} " == *" ml-service "* ]]; then
   code="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"transaction_id":"verify-probe","features":{"V1":0.0}}' "$base/predict")"
   [ "$code" = "422" ] && ok "incomplete features are refused (422)" || bad "incomplete features returned HTTP $code (expected 422)"
   grep -q '^ml_predictions_total' <<<"$(curl -fs "$base/metrics" || true)" && ok "prometheus metrics exposed on /metrics" || bad "/metrics not readable"
+
+  # the port opened to Prometheus: the metrics, and no scoring
+  lp=$((20000 + RANDOM % 20000))
+  kubectl -n "$NS" port-forward svc/ml-service "$lp:9100" >/dev/null 2>&1 &
+  PF_PIDS+=("$!")
+  base="http://127.0.0.1:$lp"
+  for _ in $(seq 1 20); do curl -fs "$base/metrics" >/dev/null 2>&1 && break; sleep 1; done
+  grep -q '^ml_predictions_total' <<<"$(curl -fs "$base/metrics" || true)" && ok "metrics port serves /metrics" || bad "metrics port: /metrics not readable"
+  code="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "$body" "$base/predict")"
+  [[ "$code" == 501 ]] && ok "metrics port refuses /predict (501)" || bad "metrics port: /predict returned HTTP $code (expected 501)"
 fi
 
 if [[ " ${SERVICES[*]} " == *" simulator-control "* ]]; then

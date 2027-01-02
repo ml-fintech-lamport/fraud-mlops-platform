@@ -4,6 +4,7 @@
 # --baseline, before the policies are applied: every connection must succeed, which proves that a
 # later "blocked" comes from the policies and not from a service that does not listen.
 # The temporary pods get an allow-all egress policy, so a refusal comes from the target's ingress rule.
+# The flows of Prometheus and Alertmanager are tested only if the monitoring namespace exists.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 NS=fraud
@@ -11,6 +12,18 @@ BASELINE=0
 [ "${1:-}" = "--baseline" ] && BASELINE=1
 TAG="$(git -C modules/backend rev-parse --short HEAD)"
 FAILED=0
+# pod:namespace:label key:label value
+PODS=("netpol-stranger:$NS:app:netpol-stranger" "netpol-allowed:$NS:app:ha-probe"
+  "netpol-false-prometheus:$NS:app.kubernetes.io/name:prometheus")
+MONITORING=0
+# only a namespace that does not exist may skip these flows, not a refused or failed read
+found="$(kubectl get namespace monitoring --ignore-not-found -o name)" || { echo "FAIL  cannot read the namespace monitoring"; exit 1; }
+if [[ -n "$found" ]]; then
+  MONITORING=1
+  PODS+=(netpol-prometheus:monitoring:app.kubernetes.io/name:prometheus
+    netpol-alertmanager:monitoring:app.kubernetes.io/name:alertmanager
+    netpol-monitoring-stranger:monitoring:app:netpol-stranger)
+fi
 
 manifest() {
   cat <<YAML
@@ -22,14 +35,14 @@ spec:
   policyTypes: [Egress]
   egress: [{}]
 YAML
-  local name app
-  for name in netpol-stranger:netpol-stranger netpol-allowed:ha-probe; do
-    app="${name#*:}"; name="${name%:*}"
+  local pod name ns key value
+  for pod in "${PODS[@]}"; do
+    IFS=: read -r name ns key value <<<"$pod"
     cat <<YAML
 ---
 apiVersion: v1
 kind: Pod
-metadata: {name: $name, namespace: $NS, labels: {app: $app, role: netpol-test}}
+metadata: {name: $name, namespace: $ns, labels: {$key: $value, role: netpol-test}}
 spec:
   restartPolicy: Never
   activeDeadlineSeconds: 600
@@ -49,14 +62,16 @@ YAML
 trap 'manifest | kubectl delete -f - --ignore-not-found --wait >/dev/null' EXIT
 
 connect() { # pod host port -> "open" or "blocked"
-  kubectl -n "$NS" exec "$1" -- python -I -c '
+  local ns="$NS"
+  [[ " ${PODS[*]} " != *" $1:monitoring:"* ]] || ns=monitoring
+  kubectl -n "$ns" exec "$1" -- python -I -c '
 import socket, sys
 try:
     socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=3).close()
     print("open")
 except OSError:
     print("blocked")
-' "$2" "$3"
+' "$2.$NS" "$3"
 }
 
 expect() { # open|blocked pod host port
@@ -68,7 +83,10 @@ expect() { # open|blocked pod host port
 }
 
 manifest | kubectl apply -f - >/dev/null
-kubectl -n "$NS" wait --for=condition=ready pod/netpol-stranger pod/netpol-allowed --timeout=60s >/dev/null
+for ns in "$NS" monitoring; do
+  [[ "$ns" == "$NS" || "$MONITORING" == 1 ]] || continue
+  kubectl -n "$ns" wait --for=condition=ready pod -l role=netpol-test --timeout=60s >/dev/null
+done
 sleep 10 # the policy controller needs a moment to program a new pod
 
 echo "== a pod nobody allows"
@@ -80,6 +98,26 @@ expect open netpol-allowed api-gateway 8080
 expect open netpol-allowed api-gateway 9090
 expect open netpol-allowed ml-service 8000
 expect blocked netpol-allowed postgres 5432
+echo "== monitoring"
+METRICS=(api-gateway:9090 auth-service:8084 customer-service:8083 transaction-service:8081 risk-management-service:8082
+  audit-service:8085 notification-service:8086 simulator-control:8087 ml-service:9100 rabbitmq:15692)
+# the label alone is not enough, the pod must be in the monitoring namespace
+for target in "${METRICS[@]}"; do expect blocked netpol-false-prometheus "${target%:*}" "${target#*:}"; done
+if [[ "$MONITORING" == 1 ]]; then
+  for target in "${METRICS[@]}"; do
+    expect open netpol-prometheus "${target%:*}" "${target#*:}"
+    expect blocked netpol-monitoring-stranger "${target%:*}" "${target#*:}"
+  done
+  for target in api-gateway:8080 ml-service:8000 rabbitmq:5672 rabbitmq:15672 postgres:5432 mlflow:5000; do
+    expect blocked netpol-prometheus "${target%:*}" "${target#*:}"
+  done
+  expect open netpol-alertmanager notification-service 8086
+  for target in api-gateway:8080 api-gateway:9090 auth-service:8084 postgres:5432; do
+    expect blocked netpol-alertmanager "${target%:*}" "${target#*:}"
+  done
+else
+  echo "SKIP  no monitoring namespace: Prometheus and Alertmanager not tested"
+fi
 echo "== egress of real workloads (ml-service may only resolve names, the console never reaches management)"
 ml="$(kubectl -n "$NS" get pod -l app=ml-service -o jsonpath='{.items[0].metadata.name}')"
 expect blocked "$ml" postgres 5432
