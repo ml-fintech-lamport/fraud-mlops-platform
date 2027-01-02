@@ -26,6 +26,7 @@ The application endpoints expose their own metrics. Prometheus supplies `up{job,
 | Signal | Prometheus series and relevant labels |
 | --- | --- |
 | Java HTTP traffic, 5xx ratio and mean latency | `http_server_requests_seconds_count`, `http_server_requests_seconds_sum` (including `status`, `method`, `uri`). Exclude `/actuator` traffic. |
+| Java HTTP latency percentiles | `http_server_requests_seconds_bucket{le}`, with fixed buckets from 50 ms to 12 s, set by `MANAGEMENT_METRICS_DISTRIBUTION_SLO_HTTP_SERVER_REQUESTS` in `k8s/apps/`. The share of requests over 2 s is exact (`le="2.0"`). A p95 is an estimate between two buckets, and cannot exceed 12 s. |
 | Persisted decisions and open human reviews | `risk_decisions_stored{decision}` (`APPROVE`, `BLOCK`, `REVIEW`), `risk_reviews_open`. Replicas read the same database, so use `max` across replicas. |
 | Risk-to-ML fallbacks and circuit breaker | `risk_ml_fallbacks_total{cause}` (`unavailable`, `circuit_rejected`), `risk_ml_circuit_state{state}` (1 for the current state on each replica). |
 | Model calls, inference latency and uncertainty | `ml_predictions_total{outcome}` (`success`, `error`, `unavailable`, `invalid_features`), `ml_inference_seconds_bucket{le}`, `ml_uncertainty_bucket{le}`. Uncertainty is observed on successful predictions. |
