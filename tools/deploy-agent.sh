@@ -13,7 +13,8 @@
 # backend submodule. When main changes k8s/, tools/, Makefile or .gitmodules, it deploys nothing until
 # you have read the change and checked it out yourself. Pull request refs are never fetched.
 #
-# A deployment changes container images only (kubectl set image), after the audit migration Job.
+# A deployment changes container images only (kubectl set image), after the audit migration Job. Every
+# container that runs the image of the service changes with it; a container with another image is left alone.
 # On any failure the previous images are restored. Only audit-service migrates in a Job: the other services
 # with a database migrate when their new pod starts, so a rollback cannot undo a migration. A backend that
 # changes a migration, or any file that is applied by hand, is therefore left to a manual deployment.
@@ -81,7 +82,12 @@ notify() { # state description [sha]
     || log "WARN  could not write the commit status"
 }
 
-image_of() { k get deploy "$1" -o jsonpath="{.spec.template.spec.containers[?(@.name==\"$1\")].image}"; }
+# One line "container=image" for each container of the deployment that runs the image of the service.
+images_of() { # service
+  local all
+  all="$(k get deploy "$1" -o jsonpath='{range .spec.template.spec.containers[*]}{.name}={.image}{"\n"}{end}')" || return 1
+  grep -E "^[^=]+=fraud/$1:" <<<"$all" || { log "no container of $1 runs fraud/$1" >&2; return 1; }
+}
 
 all_ready() {
   local s
@@ -90,22 +96,27 @@ all_ready() {
   done
 }
 
-set_image() { # service image
-  k set image "deployment/$1" "$1=$2" >/dev/null && k rollout status "deployment/$1" --timeout="$TIMEOUT"
+set_images() { # service image, for the containers listed in "previous" by the caller
+  local entry targets=()
+  for entry in "${previous[@]}"; do targets+=("${entry%%=*}=$2"); done
+  # one call, so one rollout: the containers of a pod never run two versions
+  k set image "deployment/$1" "${targets[@]}" >/dev/null && k rollout status "deployment/$1" --timeout="$TIMEOUT"
 }
 
-# $STATE/in-progress lists "service previous-image"; it exists only while a change is not yet proven good.
+# $STATE/in-progress lists "service container=previous-image ..."; it exists only while a change is not yet
+# proven good.
 ROLLBACK_TRIED=0
 rollback() {
-  local s image status=0
+  local s images status=0
   [ -f "$STATE/in-progress" ] || return 0
   ROLLBACK_TRIED=1
   # first put every previous image back, then wait: one stuck service must not delay the others
-  while read -r s image; do
-    log "ROLLBACK $s -> $image"
-    k set image "deployment/$s" "$s=$image" >/dev/null || status=1
+  while read -r s images; do
+    log "ROLLBACK $s -> $images"
+    # shellcheck disable=SC2086 # one argument for each container
+    k set image "deployment/$s" $images >/dev/null || status=1
   done <"$STATE/in-progress"
-  while read -r s image; do
+  while read -r s images; do
     k rollout status "deployment/$s" --timeout="$TIMEOUT" || status=1
   done <"$STATE/in-progress"
   [ "$status" -ne 0 ] || { rm -f "$STATE/in-progress"; ROLLBACK_TRIED=0; }
@@ -159,34 +170,36 @@ checks() { # tag
 }
 
 apply_release() { # tag
-  local s previous
+  local s list previous
   migrate "$1" || return 1
   for s in "${SERVICES[@]}"; do
-    previous="$(image_of "$s")" || return 1
-    echo "$s $previous" >>"$STATE/in-progress" || return 1 # recorded before the change
-    set_image "$s" "fraud/$s:$1" || return 1
+    list="$(images_of "$s")" || return 1
+    mapfile -t previous <<<"$list"
+    echo "$s ${previous[*]}" >>"$STATE/in-progress" || return 1 # recorded before the change
+    set_images "$s" "fraud/$s:$1" || return 1
   done
   checks "$1"
 }
 
 drill() {
   all_ready || fail "the cluster is not healthy: no drill"
-  local previous
-  previous="$(image_of "$DRILL")"
-  echo "$DRILL $previous" >"$STATE/in-progress"
+  local list previous
+  list="$(images_of "$DRILL")" || fail "cannot read the images of $DRILL"
+  mapfile -t previous <<<"$list"
+  echo "$DRILL ${previous[*]}" >"$STATE/in-progress"
   log "drill: $DRILL gets an image that cannot be pulled (the old pods keep serving)"
   # a registry that does not exist, so that nothing foreign can ever be pulled
-  if TIMEOUT=60s set_image "$DRILL" "localhost:1/drill:missing"; then
+  if TIMEOUT=60s set_images "$DRILL" "localhost:1/drill:missing"; then
     fail "the broken image was reported ready"
   fi
   rollback || fail "ROLLBACK FAILED: act by hand"
-  [ "$(image_of "$DRILL")" = "$previous" ] || fail "$DRILL does not run $previous"
+  [ "$(images_of "$DRILL")" = "$list" ] || fail "$DRILL does not run ${previous[*]}"
   "$ROOT/k8s/scripts/verify-apps.sh" "$DRILL" || fail "$DRILL unhealthy after the drill"
-  log "RESULT: drill passed, $DRILL is back on $previous"
+  log "RESULT: drill passed, $DRILL is back on ${previous[*]}"
 }
 
 deploy_once() {
-  local main sha tag deployed status compare direction files s changed=0
+  local main sha tag deployed status compare direction files s list changed=0
 
   if [ -f "$STATE/in-progress" ]; then
     log "a previous run stopped during a change"
@@ -210,7 +223,8 @@ deploy_once() {
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "no backend commit on main"
   tag="${sha:0:7}"
   for s in "${SERVICES[@]}"; do
-    [ "$(image_of "$s")" = "fraud/$s:$tag" ] || changed=1
+    list="$(images_of "$s")" || { log "cannot read the images of $s: nothing changed"; return 0; }
+    ! grep -qv "=fraud/$s:$tag\$" <<<"$list" || changed=1
   done
   [ "$changed" -eq 1 ] || { log "backend $tag already deployed"; return 0; }
   [ "$MODE" = check ] || [ ! -f "$STATE/pause" ] \
@@ -232,7 +246,8 @@ deploy_once() {
   # - infra/: databases, roles and RabbitMQ settings, applied by apply-data-layer.sh and never here
   # - scripts/init_local_env.py: generates what make-secrets.sh puts in the Secrets (RabbitMQ rights, JWT)
   # - a pin that moves backwards: the list of changed files then says nothing about any of them
-  deployed="$(image_of api-gateway)"; deployed="${deployed##*:}"
+  deployed="$(images_of api-gateway)" || { log "cannot read the images of api-gateway"; return 0; }
+  deployed="${deployed##*:}"
   compare="$(curl -fsS -m 30 "$API/fraud-backend/compare/$deployed...$sha")" \
     && direction="$(jq -r .status <<<"$compare")" && files="$(jq -r '.files[].filename' <<<"$compare")" \
     || { log "cannot list what $tag changes"; return 0; }

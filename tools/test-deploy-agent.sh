@@ -16,6 +16,7 @@ SERVICES="audit-service auth-service customer-service notification-service ml-se
 risk-management-service transaction-service api-gateway simulator-control"
 FAILED=0
 
+# $FAKE/images/SERVICE holds one line "container=image" for each container of the deployment
 mkdir -p "$WORK/bin"
 cat >"$WORK/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
@@ -23,14 +24,19 @@ echo "kubectl $*" >>"$FAKE/calls"
 [ "$1" = -n ] && shift 2
 case "$1 $2" in
   "get deploy") cat "$FAKE/images/$3" ;;
-  "set image") name="${3#deployment/}"; echo "${4#*=}" >"$FAKE/images/$name" ;;
+  "set image")
+    file="$FAKE/images/${3#deployment/}"
+    for pair in "${@:4}"; do
+      grep -q "^${pair%%=*}=" "$file" || { echo "error: unable to find container named \"${pair%%=*}\"" >&2; exit 1; }
+      sed -i "s|^${pair%%=*}=.*|$pair|" "$file"
+    done ;;
   "rollout status")
-    name="${3#deployment/}"; image="$(cat "$FAKE/images/$name")"
+    name="${3#deployment/}"; images="$(cat "$FAKE/images/$name")"
     # NO_WAY_BACK: this service never becomes ready again once it has been changed
     if [[ "$name" == "${NO_WAY_BACK:-none}" ]] && grep -q "set image deployment/$name " "$FAKE/calls"; then
-      [[ "$image" != *:1111111 ]] || exit 1
+      [[ "$images" != *:1111111* ]] || exit 1
     fi
-    [[ "$image" != localhost:1/* ]] && [[ "$image" != "${BROKEN:-none}" ]] ;;
+    [[ "$images" != *=localhost:1/* ]] && [[ "$images" != *"=${BROKEN:-none}"* ]] ;;
   "apply -f") cat >/dev/null ;;
   *) : ;;
 esac
@@ -64,7 +70,9 @@ setup() { # name
   export FAKE DEPLOY_STATE="$WORK/$1/state" DEPLOY_REMOTE="file://$WORK/$1/origin.git"
   mkdir -p "$FAKE/images" "$FAKE/seed/tools" "$FAKE/seed/k8s/apps" "$FAKE/seed/k8s/scripts"
   : >"$FAKE/calls"
-  for s in $SERVICES; do echo "fraud/$s:1111111" >"$FAKE/images/$s"; done
+  for s in $SERVICES; do echo "$s=fraud/$s:1111111" >"$FAKE/images/$s"; done
+  # two containers on the same image
+  echo "metrics=fraud/ml-service:1111111" >>"$FAKE/images/ml-service"
   cp "$AGENT" "$FAKE/seed/tools/"
   echo 'image: fraud/audit-service:__BACKEND_TAG__' >"$FAKE/seed/k8s/apps/audit-migrate.yaml"
   printf '#!/bin/sh\nexit 0\n' >"$FAKE/seed/k8s/scripts/verify-apps.sh"
@@ -86,7 +94,11 @@ check() { # label condition...
   local label="$1"; shift
   if "$@"; then echo "OK    $label"; else echo "FAIL  $label"; echo "$OUT"; FAILED=1; fi
 }
-all_on() { local s; for s in $SERVICES; do [ "$(cat "$FAKE/images/$s")" = "fraud/$s:$1" ] || return 1; done; }
+all_on() { # tag: every container, and ml-service still has its two
+  local s
+  for s in $SERVICES; do ! grep -qv "=fraud/$s:$1\$" "$FAKE/images/$s" || return 1; done
+  [ "$(wc -l <"$FAKE/images/ml-service")" -eq 2 ]
+}
 said() { grep -q -- "$1" <<<"$OUT"; }
 untouched() { all_on 1111111 && ! grep -q 'set image' "$FAKE/calls"; }
 
@@ -96,6 +108,20 @@ check "same backend: nothing changes" untouched
 setup good; bump; run
 check "new backend: every service updated" all_on 2222222
 check "new backend: tested with the new tag, exit 0" eval 'grep -q "tests 2222222" "$FAKE/calls" && [ $RC -eq 0 ]'
+
+check "two containers on one image: changed in one call" \
+  [ "$(grep -c 'set image deployment/ml-service ' "$FAKE/calls")" -eq 1 ]
+
+setup half; bump; run; sed -i 's/^metrics=.*/metrics=fraud\/ml-service:1111111/' "$FAKE/images/ml-service"; run
+check "only the second container is behind: updated" eval 'all_on 2222222 && ! said "already deployed"'
+
+setup foreign; bump; echo "proxy=docker.io/library/proxy:1" >>"$FAKE/images/api-gateway"; run
+check "container with another image: left alone" eval \
+  '[ "$(paste -sd" " "$FAKE/images/api-gateway")" = "api-gateway=fraud/api-gateway:2222222 proxy=docker.io/library/proxy:1" ] && [ $RC -eq 0 ]'
+
+setup unreadable; bump; echo "auth-service=elsewhere/auth:1" >"$FAKE/images/auth-service"; run
+check "a service without its image: nothing changes" eval \
+  'said "no container of auth-service" && ! grep -q "set image" "$FAKE/calls"'
 
 setup dry; bump; run --check
 check "--check: says it, changes nothing" eval 'said "would deploy backend 2222222" && untouched'
@@ -111,8 +137,9 @@ check "test failure: previous images back" eval 'all_on 1111111 && said "previou
 setup stuck; bump; NO_WAY_BACK=auth-service TESTS_EXIT=1 run
 check "rollback failure is reported and kept" eval 'said "rollback failed" && [ -f "$DEPLOY_STATE/in-progress" ]'
 
-setup crashed; mkdir -p "$DEPLOY_STATE"; echo "auth-service fraud/auth-service:1111111" >"$DEPLOY_STATE/in-progress"
-echo fraud/auth-service:2222222 >"$FAKE/images/auth-service"; run
+setup crashed; mkdir -p "$DEPLOY_STATE"; 
+echo "ml-service ml-service=fraud/ml-service:1111111 metrics=fraud/ml-service:1111111" >"$DEPLOY_STATE/in-progress"
+sed -i 's/1111111/2222222/' "$FAKE/images/ml-service"; run
 check "interrupted run: restored at the next start" all_on 1111111
 
 setup code; echo 'echo owned' >"$FAKE/seed/k8s/scripts/verify-apps.sh"; git -C "$FAKE/seed" add k8s; bump; run
@@ -178,5 +205,9 @@ check "modified clone: refused" eval 'said "modified files" && [ $RC -eq 1 ]'
 
 setup drill; run --drill
 check "drill: broken image rolled back" eval 'said "drill passed" && all_on 1111111'
+
+setup drillboth; run --drill ml-service
+check "drill on two containers: both rolled back" eval \
+  'said "drill passed" && all_on 1111111 && grep -q "ml-service=localhost:1/.* metrics=localhost:1/" "$FAKE/calls"'
 
 if [ "$FAILED" -eq 0 ]; then echo "RESULT: all tests passed"; else echo "RESULT: FAILED"; exit 1; fi
