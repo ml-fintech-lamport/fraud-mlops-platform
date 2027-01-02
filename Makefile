@@ -134,3 +134,14 @@ k8s-backup-test:
 
 k8s-backup-export: ## Copy the backups, encrypted, to OneDrive (docs/offsite-backup.md)
 > ./k8s/scripts/backup-export.sh
+
+.PHONY: k8s-monitoring-up k8s-monitoring-verify k8s-monitoring-down
+
+k8s-monitoring-up: ## Install or update Prometheus, Alertmanager and Grafana
+> ./k8s/scripts/apply-monitoring.sh
+
+k8s-monitoring-verify: ## Check the targets and the rights of the monitoring stack
+> ./k8s/scripts/verify-monitoring.sh
+
+k8s-monitoring-down: ## Roll back: uninstall the stack (keeps the metrics volume, the namespaces and the CRDs)
+> ./k8s/scripts/remove-monitoring.sh

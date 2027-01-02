@@ -1,0 +1,237 @@
+# Rights of the Prometheus operator and of Prometheus, in place of those of the chart (global.rbac.create: false).
+# The chart gives the operator every Secret of the cluster. Here it writes only in monitoring, and the
+# list of the nodes in kube-system. Neither of them can read a Secret of fraud.
+# Based on the ClusterRoles of kube-prometheus-stack 97.3.1: compare again when the chart version changes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: monitoring-operator
+  labels:
+    part-of: fraud-platform
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [list, watch]
+  - apiGroups: ["storage.k8s.io"]
+    resources: [storageclasses]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: monitoring-operator
+  labels:
+    part-of: fraud-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: monitoring-operator
+subjects:
+  - kind: ServiceAccount
+    name: monitoring-operator
+    namespace: monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: monitoring-operator
+  namespace: monitoring
+  labels:
+    part-of: fraud-platform
+rules:
+  - apiGroups: ["monitoring.coreos.com"]
+    resources: [alertmanagers, alertmanagerconfigs, podmonitors, probes, prometheusagents, prometheuses, prometheusrules, servicemonitors, scrapeconfigs, thanosrulers]
+    verbs: [get, list, watch]
+  - apiGroups: ["monitoring.coreos.com"]
+    resources: [alertmanagers, prometheuses]
+    verbs: [patch]
+  - apiGroups: ["monitoring.coreos.com"]
+    resources: [alertmanagers/finalizers, prometheuses/finalizers]
+    verbs: [update, patch]
+  - apiGroups: ["monitoring.coreos.com"]
+    resources: [alertmanagers/status, alertmanagerconfigs/status, podmonitors/status, probes/status, prometheuses/status, prometheusagents/status, prometheusrules/status, scrapeconfigs/status, servicemonitors/status, thanosrulers/status]
+    verbs: [create, update, patch, delete]
+  - apiGroups: ["apps"]
+    resources: [statefulsets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [configmaps, secrets]
+    verbs: [get, list, watch, create, update, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [services, services/finalizers]
+    verbs: [get, create, update, delete]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: ["events.k8s.io"]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: ["networking.k8s.io"]
+    resources: [ingresses]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: monitoring-operator
+  namespace: monitoring
+  labels:
+    part-of: fraud-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: monitoring-operator
+subjects:
+  - kind: ServiceAccount
+    name: monitoring-operator
+    namespace: monitoring
+---
+# The operator keeps a Service and its Endpoints that list the kubelets, and can change no other: with more, it could
+# send the names resolved by kube-dns elsewhere. It gets no right on EndpointSlices, whose name it generates: a right
+# to create them is enough to add an address to kube-dns. Kubernetes copies the Endpoints into an EndpointSlice itself.
+# What remains: a right to create cannot be limited to a name, so it can add other Services and Endpoints here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: monitoring-operator-kubelet
+  namespace: kube-system
+  labels:
+    part-of: fraud-platform
+rules:
+  - apiGroups: [""]
+    resources: [services, endpoints]
+    resourceNames: [monitoring-kubelet]
+    verbs: [get, update]
+  - apiGroups: [""]
+    resources: [services, endpoints]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: monitoring-operator-kubelet
+  namespace: kube-system
+  labels:
+    part-of: fraud-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: monitoring-operator-kubelet
+subjects:
+  - kind: ServiceAccount
+    name: monitoring-operator
+    namespace: monitoring
+---
+# kubelet and container metrics
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: monitoring-prometheus
+  labels:
+    part-of: fraud-platform
+rules:
+  - apiGroups: [""]
+    resources: [nodes/metrics]
+    verbs: [get]
+  - nonResourceURLs: [/metrics, /metrics/cadvisor]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: monitoring-prometheus
+  labels:
+    part-of: fraud-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: monitoring-prometheus
+subjects:
+  - kind: ServiceAccount
+    name: monitoring-prometheus
+    namespace: monitoring
+---
+# finds the targets, in the four namespaces bound below only
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: monitoring-prometheus-discovery
+  labels:
+    part-of: fraud-platform
+rules:
+  - apiGroups: [""]
+    resources: [services, pods]
+    verbs: [get, list, watch]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: monitoring-prometheus-discovery
+  namespace: monitoring
+  labels:
+    part-of: fraud-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: monitoring-prometheus-discovery
+subjects:
+  - kind: ServiceAccount
+    name: monitoring-prometheus
+    namespace: monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: monitoring-prometheus-discovery
+  namespace: monitoring-node
+  labels:
+    part-of: fraud-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: monitoring-prometheus-discovery
+subjects:
+  - kind: ServiceAccount
+    name: monitoring-prometheus
+    namespace: monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: monitoring-prometheus-discovery
+  namespace: fraud
+  labels:
+    part-of: fraud-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: monitoring-prometheus-discovery
+subjects:
+  - kind: ServiceAccount
+    name: monitoring-prometheus
+    namespace: monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: monitoring-prometheus-discovery
+  namespace: kube-system
+  labels:
+    part-of: fraud-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: monitoring-prometheus-discovery
+subjects:
+  - kind: ServiceAccount
+    name: monitoring-prometheus
+    namespace: monitoring

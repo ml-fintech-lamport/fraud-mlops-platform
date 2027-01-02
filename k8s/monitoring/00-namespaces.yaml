@@ -1,0 +1,16 @@
+# Pod Security rights are given per namespace: node-exporter, which needs the host, is alone in the second one.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    app.kubernetes.io/part-of: fraud-platform
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring-node
+  labels:
+    app.kubernetes.io/part-of: fraud-platform
+    pod-security.kubernetes.io/enforce: privileged
