@@ -63,6 +63,10 @@ for account in monitoring:monitoring-operator monitoring:monitoring-prometheus m
   if [[ "$(can "$account" get secrets fraud)$(can "$account" list secrets fraud)$(can "$account" create pods fraud)" == nonono ]]; then
     ok "$account reads no Secret and creates no pod in fraud"; else bad "$account has rights in fraud"; fi
 done
+operator=monitoring:monitoring-operator
+dns="$(for verb in update patch delete; do can "$operator" "$verb" services/kube-dns kube-system; can "$operator" "$verb" endpoints/kube-dns kube-system; done
+  for verb in create update patch delete; do can "$operator" "$verb" endpointslices.discovery.k8s.io kube-system; done)"
+if [[ "$(sort -u <<<"$dns")" == no ]]; then ok "the operator cannot redirect kube-dns"; else bad "the operator can change kube-dns"; fi
 for pair in fraud:baseline monitoring:restricted monitoring-node:privileged; do
   level="$(kubectl get namespace "${pair%:*}" -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}')"
   if [[ "$level" == "${pair#*:}" ]]; then ok "${pair%:*} is $level"; else bad "${pair%:*} is ${level:-not set}"; fi

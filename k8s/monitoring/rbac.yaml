@@ -92,7 +92,10 @@ subjects:
     name: monitoring-operator
     namespace: monitoring
 ---
-# the operator keeps a Service that lists the kubelets
+# The operator keeps a Service and its Endpoints that list the kubelets, and can change no other: with more, it could
+# send the names resolved by kube-dns elsewhere. It gets no right on EndpointSlices, whose name it generates: a right
+# to create them is enough to add an address to kube-dns. Kubernetes copies the Endpoints into an EndpointSlice itself.
+# What remains: a right to create cannot be limited to a name, so it can add other Services and Endpoints here.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -102,11 +105,12 @@ metadata:
     part-of: fraud-platform
 rules:
   - apiGroups: [""]
-    resources: [services]
-    verbs: [get, create, update, delete]
-  - apiGroups: ["discovery.k8s.io"]
-    resources: [endpointslices]
-    verbs: [get, list, create, update, delete]
+    resources: [services, endpoints]
+    resourceNames: [monitoring-kubelet]
+    verbs: [get, update]
+  - apiGroups: [""]
+    resources: [services, endpoints]
+    verbs: [create]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

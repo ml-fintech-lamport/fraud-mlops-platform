@@ -49,8 +49,9 @@ prometheusOperator:
     enabled: false
   namespaces:
     releaseNamespace: true
-  kubeletEndpointsEnabled: false
-  kubeletEndpointSliceEnabled: true
+  # Endpoints have a fixed name, which the rights can be limited to (k8s/monitoring/rbac.yaml). EndpointSlices do not.
+  kubeletEndpointsEnabled: true
+  kubeletEndpointSliceEnabled: false
   resources:
     requests: {cpu: 20m, memory: 64Mi}
     limits: {cpu: 500m, memory: 192Mi}
@@ -99,12 +100,17 @@ prometheus:
       selector: {matchLabels: {app: api-gateway}}
       endpoints:
         - {port: management, path: /actuator/prometheus}
-    - name: fraud-python-services
+    # its port http also serves /predict without a token, and is closed to Prometheus
+    - name: fraud-ml-service
       jobLabel: app
       namespaceSelector: {matchNames: [fraud]}
-      selector:
-        matchExpressions:
-          - {key: app, operator: In, values: [ml-service, simulator-control]}
+      selector: {matchLabels: {app: ml-service}}
+      endpoints:
+        - {port: metrics, path: /metrics}
+    - name: fraud-simulator-control
+      jobLabel: app
+      namespaceSelector: {matchNames: [fraud]}
+      selector: {matchLabels: {app: simulator-control}}
       endpoints:
         - {port: http, path: /metrics}
     - name: fraud-rabbitmq
