@@ -3,8 +3,8 @@
 # Holds no secret: only the public JWT keys.
 # The image ENTRYPOINT sets -XX:MaxRAMPercentage=75, which wins over JAVA_TOOL_OPTIONS:
 # the memory limit is sized for that.
-# TRUSTED_PROXIES stays 0 while no ingress sits in front; with Traefik it must become 1,
-# otherwise every client shares the proxy's rate-limit bucket.
+# TRUSTED_PROXIES stays 0, behind the Ingress too: on Kubernetes, Spring Boot already takes the address of the
+# client from X-Forwarded-For, which Traefik and the nginx of the console both replace.
 # Rate-limit counters live in memory, per pod.
 # The simulator route answers an error until simulator-control is deployed.
 apiVersion: v1

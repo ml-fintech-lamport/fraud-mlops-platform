@@ -1,0 +1,33 @@
+# Entry point of the platform, served by the Traefik of k3s: http://localhost:9080 and https://localhost:9443.
+# The API goes straight to the gateway and not through the nginx of the console: nginx replaces the address of
+# the client by that of Traefik, and every user would then share one rate limit.
+# The host keeps a browser on another machine out by accident only. What really limits the access is the
+# address of the published ports, checked by k8s/scripts/apply-ingress.sh.
+# No certificate is configured: on HTTPS, Traefik answers with its own self-signed one.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fraud-platform
+  namespace: fraud
+  labels:
+    part-of: fraud-platform
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: localhost
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway
+                port:
+                  name: http
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  name: http

@@ -1,5 +1,5 @@
 # k3d cluster definition: 1 server + 2 agents.
-# Host ports 9080/9443 avoid the ports used by the local docker compose stack.
+# Host ports 9080/9443 avoid the ports used by the local docker compose stack. They listen on this machine only.
 apiVersion: k3d.io/v1alpha5
 kind: Simple
 metadata:
@@ -7,10 +7,10 @@ metadata:
 servers: 1
 agents: 2
 ports:
-  - port: 9080:80
+  - port: 127.0.0.1:9080:80
     nodeFilters:
       - loadbalancer
-  - port: 9443:443
+  - port: 127.0.0.1:9443:443
     nodeFilters:
       - loadbalancer
 options:

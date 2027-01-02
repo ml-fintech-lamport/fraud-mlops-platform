@@ -124,6 +124,17 @@ k8s-netpol-test:
 k8s-netpol-down: ## Roll back: remove every policy of the file
 > kubectl delete -f k8s/network/networkpolicies.yaml --ignore-not-found
 
+.PHONY: k8s-ingress-up k8s-ingress-verify k8s-ingress-down
+
+k8s-ingress-up: ## Open the console and the API on localhost:9080 and localhost:9443
+> ./k8s/scripts/apply-ingress.sh
+
+k8s-ingress-verify: ## Check what the entry point serves, and what it must not
+> ./k8s/scripts/verify-ingress.sh
+
+k8s-ingress-down: ## Roll back: close the entry point
+> kubectl --context k3d-$(or $(K3D_CLUSTER),fraud) delete -f k8s/network/ingress.yaml --ignore-not-found
+
 .PHONY: k8s-backup-up k8s-backup-test k8s-backup-export
 
 k8s-backup-up: ## Nightly PostgreSQL and MLflow artifact backup
