@@ -15,7 +15,7 @@ Scrape each pod separately. Set the target's `job` label to the service name bel
 | `auth-service` | 8084 | `/actuator/prometheus` |
 | `audit-service` | 8085 | `/actuator/prometheus` |
 | `notification-service` | 8086 | `/actuator/prometheus` |
-| `ml-service` | 8000 | `/metrics` |
+| `ml-service` | 9100 (metrics container) | `/metrics` |
 | `simulator-control` | 8087 | `/metrics` |
 | `rabbitmq` | 15692 | `/metrics/per-object` (`rabbitmq_prometheus` plugin) |
 

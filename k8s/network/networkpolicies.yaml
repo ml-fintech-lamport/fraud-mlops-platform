@@ -856,7 +856,7 @@ spec:
         - {protocol: TCP, port: 8080}
 ---
 # Metrics are on the port of the API here: a policy cannot filter the path, the JWT check still protects the API.
-# Each pod listens on one of these ports only.
+# The named port is the one each pod declares. ml-service has no JWT check: see ml-service-metrics-ingress.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -875,7 +875,6 @@ spec:
           - audit-service
           - notification-service
           - simulator-control
-          - ml-service
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -886,14 +885,29 @@ spec:
             matchLabels:
               app.kubernetes.io/name: prometheus
       ports:
-        - {protocol: TCP, port: 8000}
-        - {protocol: TCP, port: 8081}
-        - {protocol: TCP, port: 8082}
-        - {protocol: TCP, port: 8083}
-        - {protocol: TCP, port: 8084}
-        - {protocol: TCP, port: 8085}
-        - {protocol: TCP, port: 8086}
-        - {protocol: TCP, port: 8087}
+        - {protocol: TCP, port: http}
+---
+# the metrics container only: /predict, on port 8000, asks for no token
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ml-service-metrics-ingress
+  namespace: fraud
+spec:
+  podSelector:
+    matchLabels:
+      app: ml-service
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - {protocol: TCP, port: 9100}
 ---
 # management port only: Prometheus does not reach the public API
 apiVersion: networking.k8s.io/v1

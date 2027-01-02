@@ -16,7 +16,9 @@ FAILED=0
 PODS=("netpol-stranger:$NS:app:netpol-stranger" "netpol-allowed:$NS:app:ha-probe"
   "netpol-false-prometheus:$NS:app.kubernetes.io/name:prometheus")
 MONITORING=0
-if kubectl get namespace monitoring >/dev/null 2>&1; then
+# only a namespace that does not exist may skip these flows, not a refused or failed read
+found="$(kubectl get namespace monitoring --ignore-not-found -o name)" || { echo "FAIL  cannot read the namespace monitoring"; exit 1; }
+if [[ -n "$found" ]]; then
   MONITORING=1
   PODS+=(netpol-prometheus:monitoring:app.kubernetes.io/name:prometheus
     netpol-alertmanager:monitoring:app.kubernetes.io/name:alertmanager
@@ -98,7 +100,7 @@ expect open netpol-allowed ml-service 8000
 expect blocked netpol-allowed postgres 5432
 echo "== monitoring"
 METRICS=(api-gateway:9090 auth-service:8084 customer-service:8083 transaction-service:8081 risk-management-service:8082
-  audit-service:8085 notification-service:8086 simulator-control:8087 ml-service:8000 rabbitmq:15692)
+  audit-service:8085 notification-service:8086 simulator-control:8087 ml-service:9100 rabbitmq:15692)
 # the label alone is not enough, the pod must be in the monitoring namespace
 for target in "${METRICS[@]}"; do expect blocked netpol-false-prometheus "${target%:*}" "${target#*:}"; done
 if [[ "$MONITORING" == 1 ]]; then
@@ -106,7 +108,7 @@ if [[ "$MONITORING" == 1 ]]; then
     expect open netpol-prometheus "${target%:*}" "${target#*:}"
     expect blocked netpol-monitoring-stranger "${target%:*}" "${target#*:}"
   done
-  for target in api-gateway:8080 rabbitmq:5672 rabbitmq:15672 postgres:5432 mlflow:5000; do
+  for target in api-gateway:8080 ml-service:8000 rabbitmq:5672 rabbitmq:15672 postgres:5432 mlflow:5000; do
     expect blocked netpol-prometheus "${target%:*}" "${target#*:}"
   done
   expect open netpol-alertmanager notification-service 8086
